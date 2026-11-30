@@ -5,6 +5,14 @@ tag.
 
 ## Unreleased
 
+### Added
+
+- Studio: Ask, beside the transcript. Questions about the recording shown, a linked set, recordings
+  added with Add… or a whole collection (Ask… in the list's menus). Answers come only from the
+  transcripts, cite recording and time (a click plays it), and say so when there is not enough
+  to answer, quoting what comes closest. Same server and key as the minutes; with Anthropic the
+  transcripts are cached for follow-up questions. `echo-app ask "QUESTION" ID... | --collection NAME`.
+
 ## 1.7.0 - 2026-11-27
 
 ### Added

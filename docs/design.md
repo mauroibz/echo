@@ -715,7 +715,8 @@ few hooks, each called where Echo already does that kind of work: `register_cli`
 `bundle_parts` (the parts of a recording a bundle can carry besides the transcript, each with a
 key, a label for the dialog, a heading and its Markdown),
 `settings_pages` (Settings tabs with an `apply()` run on OK), `window_class`, `attach_window`
-and `person_sections` (sections under a person's notes in People, rebuilt for each person). An import or a hook that raises is logged and skipped, and a window class that
+`person_sections` (sections under a person's notes in People, rebuilt for each person) and
+`selection_actions` (entries in the menu of several selected recordings or of a collection: Studio's Ask…). An import or a hook that raises is logged and skipped, and a window class that
 fails falls back to Echo's own, so recording and transcription never depend on an extension's
 code. `ECHO_NO_EXTENSIONS=1` starts Echo without any, and the test suite always runs that way.
 

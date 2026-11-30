@@ -185,8 +185,9 @@ def speaker_names(rec) -> list[str]:
 
 
 def _offer_view() -> None:
-    """The Minutes and Action items views, once a server is set up (at start, or right after
+    """The Minutes, Action items and Ask views, once a server is set up (at start, or right after
     Settings). The Action items tab carries how many are left to do."""
+    from . import ask_ui
     from .ui import ACTIONS_TITLE, VIEW_TITLE, ActionsView, SummaryView
 
     w = _window
@@ -196,6 +197,7 @@ def _offer_view() -> None:
     view = ActionsView(_jobs, show_recording=w.show_recording)
     view.counted.connect(lambda n: _view_button(view).setText(f"{ACTIONS_TITLE}  {n}" if n else ACTIONS_TITLE))
     w.add_view(ACTIONS_TITLE, view)
+    w.add_view(ask_ui.VIEW_TITLE, ask_ui.AskView(w.library, w.show_recording, w.show_message))
 
 
 def _view_button(view):
@@ -208,6 +210,34 @@ def _open_view(rid: str, kind, at: float | None = None) -> None:
     w.show_recording(rid, at)
     for k, v in enumerate(w.views.views(), 1):
         if isinstance(v, kind):
+            w.views.buttons[k].click()
+            break
+
+
+def selection_actions(recs, what: str) -> list:
+    """Ask…, in the menu of several recordings or of a collection, once a server is set up."""
+    from . import ask
+
+    if _window is None or not config.enabled() or not ask.transcribed(recs):
+        return []
+    return [("Ask…", "message-circle-question", lambda: open_ask(recs, what))]
+
+
+def open_ask(recs, what: str) -> None:
+    """The Ask view, asking about `recs`. The newest of them is shown, unless one already is."""
+    from .ask import transcribed
+    from .ask_ui import AskView
+
+    w = _window
+    ready = transcribed(recs)
+    if w is None or not ready:
+        return
+    cur = w.current()
+    if cur is None or cur.id not in {r.id for r in ready}:
+        w.show_recording(ready[-1].id)
+    for k, v in enumerate(w.views.views(), 1):
+        if isinstance(v, AskView):
+            v.set_scope(ready, what)
             w.views.buttons[k].click()
             break
 

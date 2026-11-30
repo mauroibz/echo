@@ -29,6 +29,11 @@ echo-app list --collection NAME --json      # a collection's recordings ('' for 
 echo-app info ID --json                     # the recording itself
 ```
 
+One command is not a read: `echo-app ask "QUESTION" ID... --json` (or `--collection NAME`) sends
+those transcripts to the user's summaries server and returns its answer, with each citation as a
+recording id and second. It says so when the transcripts do not answer the question. Prefer reading
+the minutes; use it when the user asks for it or the minutes do not cover the question.
+
 `--since` and `--until` take `YYYY-MM-DD`, `today` or `yesterday`.
 
 ## What an action item holds

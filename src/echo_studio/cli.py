@@ -267,6 +267,61 @@ def _needs(rec) -> bool:
     return data is None or summary.stale(rec, data)
 
 
+def cmd_ask(args) -> int:
+    from echo_app import bundle, collections, export
+    from echo_app.library import Library
+    from echo_app.settings import load
+
+    from . import ask
+
+    cfg = config.load()
+    if not cfg.enabled:
+        _err("Ask uses the summaries' language-model server; set one in Settings, Summaries "
+             f"(or in {config.config_path()}).")
+        return NOT_SET_UP
+    if bool(args.ids) == bool(args.collection):
+        _err("give recording ids, or --collection NAME")
+        return USAGE
+    lib = Library(load()[0].data_path)
+    if args.collection:
+        c = collections.get(lib, args.collection)
+        if c is None:
+            _err(f"no collection “{args.collection}” (see: echo-app collections)")
+            return USAGE
+        recs = c.recordings
+    else:
+        try:
+            recs = bundle.expand(lib, args.ids)
+        except KeyError as e:
+            _err(f"{e.args[0]}: no such recording (see: echo-app list)")
+            return USAGE
+    try:
+        answer = ask.ask(recs, args.question, cfg=cfg)
+    except ValueError as e:
+        _err(str(e))
+        return FAILED
+    except llm.LLMError as e:
+        _err(f"no answer: {e}")
+        return FAILED
+    if note := ask.sent_note(answer):
+        _err(note)
+    if args.json:
+        print(json.dumps({
+            "question": args.question, "answer": answer.text, "server": config.host(cfg.llm_url),
+            "model": cfg.llm_model,
+            "recordings": [{"n": s.n, "id": s.rec.id, "title": s.rec.meta.title, "created": s.rec.meta.created,
+                            "sent": s.how} for s in answer.sources],
+            "citations": [{**c, "at_stamp": export.stamp(c["at"]) if c["at"] is not None else None}
+                          for c in ask.citations(answer.text, answer.sources)]},
+            ensure_ascii=False, indent=2))
+        return OK
+    print(answer.text + "\n")
+    for s in answer.sources:
+        read = "" if s.how == ask.WHOLE else f"  ({ask.HOW[s.how].split(':')[0]})"
+        print(f"[{s.n}] {s.rec.id}  {s.rec.meta.created[:10]}  {s.rec.meta.title}{read}")
+    return OK
+
+
 def register(sub) -> None:
     import argparse
 
@@ -387,6 +442,30 @@ exit codes: 0 marked, 1 failed (no such recording or item, or the item is not re
     g.add_argument("--failed", metavar="REASON", help="the item could not be sent, and why")
     k.add_argument("--url", help="with --sent: the item's link in the tracker")
     k.set_defaults(func=cmd_item)
+
+    a = sub.add_parser(
+        "ask", help="a question answered from chosen recordings (Echo Studio)",
+        description="Answers a question from the transcripts of the recordings given, or of a collection, "
+                    "through the summaries' server. The answer says so when they do not hold enough, and then "
+                    "quotes what comes closest. Citations are [N m:ss], recording N of the list printed under "
+                    "the answer, at that time. Transcripts go whole while they fit in one request; beyond that "
+                    "the recordings that mention the question most go whole and the rest by their summary.",
+        epilog="""JSON: {question, answer, server, model, recordings: [{n, id, title, created, sent}],
+citations: [{n, id, at, at_stamp}]}; "sent" is whole, passages, summary or title; "at" is in seconds
+(null when a recording is cited without a time).
+
+examples:
+  echo-app ask "¿qué precio se acordó?" 20261031-110000-ab12
+  echo-app ask "¿quién quedó en mandar el contrato?" ID1 ID2 ID3
+  echo-app ask "¿dónde se habló del presupuesto?" --collection Acme --json
+
+exit codes: 0 answered, 1 no answer (no transcript, or the server failed), 2 usage, 3 no server set up""",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("question")
+    a.add_argument("ids", nargs="*", metavar="ID", help="the recordings (or linked sets) to ask")
+    a.add_argument("--collection", metavar="NAME", help="every recording of a collection")
+    a.add_argument("--json", action="store_true", help="as JSON, with the citations resolved")
+    a.set_defaults(func=cmd_ask)
 
     c = sub.add_parser(
         "calendar", help="the meetings in your calendar (Echo Studio)",

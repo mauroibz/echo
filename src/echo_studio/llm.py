@@ -88,12 +88,18 @@ def _base(cfg: config.Config) -> str:
     return cfg.llm_url.strip().rstrip("/")
 
 
-def complete(system: str, user: str, cfg: config.Config | None = None) -> str:
+def complete(system: str, user: str, cfg: config.Config | None = None, context: str = "") -> str:
+    """The model's reply to `user`. `context` is long material sent before it (Ask's transcripts):
+    Anthropic is asked to cache it, so the next request that starts with the same context within
+    a few minutes reads it at a tenth of the price; other servers get it joined to the message,
+    and those that cache prompts cache that prefix on their own."""
     cfg = cfg or config.load()
     if not cfg.enabled:
         raise LLMError("no server is set up (Settings, Summaries)")
     if is_anthropic(cfg.llm_url):
-        return _complete_anthropic(system, user, cfg)
+        return _complete_anthropic(system, user, cfg, context)
+    if context:
+        user = f"{context}\n\n{user}"
     payload = {"model": cfg.llm_model, "temperature": TEMPERATURE, "max_tokens": MAX_TOKENS,
                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     url = _base(cfg) + "/chat/completions"
@@ -112,10 +118,14 @@ def complete(system: str, user: str, cfg: config.Config | None = None) -> str:
     return _THINK.sub("", text).strip()
 
 
-def _complete_anthropic(system: str, user: str, cfg: config.Config) -> str:
+def _complete_anthropic(system: str, user: str, cfg: config.Config, context: str = "") -> str:
     # No temperature: Anthropic's current models refuse sampling settings.
+    content: str | list = user
+    if context:
+        content = [{"type": "text", "text": context, "cache_control": {"type": "ephemeral"}},
+                   {"type": "text", "text": user}]
     payload = {"model": cfg.llm_model, "max_tokens": ANTHROPIC_MAX_TOKENS, "system": system,
-               "messages": [{"role": "user", "content": user}]}
+               "messages": [{"role": "user", "content": content}]}
     url = _base(cfg) + "/messages"
     try:
         reply = _request(url, {**payload, "fallbacks": "default"}, TIMEOUT_S,
@@ -126,7 +136,7 @@ def _complete_anthropic(system: str, user: str, cfg: config.Config) -> str:
         reply = _request(url, payload, TIMEOUT_S)
     stop = reply.get("stop_reason")
     if stop == "refusal":
-        raise LLMError("the model declined to summarize this recording")
+        raise LLMError("the model declined to answer this request")
     blocks = reply.get("content")
     if not isinstance(blocks, list):
         raise LLMError("the server's answer has no message")
