@@ -200,6 +200,25 @@ def person_sections(name):
     dlg.close()
 
 
+def test_selection_actions(fake_ext, window, lib):
+    from PySide6.QtWidgets import QMenu
+
+    a, b = _rec(lib, "Uno"), _rec(lib, "Dos")
+    m = QMenu()
+    window._extension_actions(m, [a, b], "2 recordings")
+    assert m.actions() == []  # no extension, nothing added
+    fake_ext(FAKE + """
+seen = []
+
+def selection_actions(recs, what):
+    return [("Contar…", "layers", lambda: seen.append((len(recs), what)))]
+""")
+    window._extension_actions(m, [a, b], "2 recordings")
+    assert [x.text() for x in m.actions()] == ["Contar…"]
+    m.actions()[0].trigger()
+    assert sys.modules["fake_ext"].seen == [(2, "2 recordings")]
+
+
 def test_speaker_names_are_offered(fake_ext, window, lib, tmp_path):
     from test_speakers import _with_speakers
 
