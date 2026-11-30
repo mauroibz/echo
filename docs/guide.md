@@ -521,6 +521,26 @@ Follow-up, beside Copy, drafts the email you would send after the meeting: what 
 who does what by when. Edit it, then Copy it or press Open in mail to start a message in your mail
 program. Echo sends nothing itself. Read it first: a language model wrote it.
 
+**Ask.** The switch over the transcript also has Ask: questions about what was said, answered by
+the same server, model and key as the minutes. It asks about the recording you are looking at (or
+the whole linked set). When you do not remember in which meeting something came up, widen it:
+**Add…** checks other recordings or whole collections, and in the list, **Ask…** in the menu of
+several selected recordings or of a collection opens Ask about them. A citation such as
+[Reunión con Acme 14:05] opens that recording and plays from there, and the wider scope stays
+while you follow citations; **Only this recording** goes back to the one shown, **Start over**
+forgets the conversation.
+
+Answers come only from the transcripts. When they do not say enough to answer, Ask says so
+instead of guessing, and quotes the passages that come closest with their times, or says that
+nothing related was said. The transcripts in scope are sent whole to the server, with times and
+speakers' names: up to about 500,000 characters (some ten hours of talk) with Anthropic, and
+100,000 with other servers. A larger scope sends whole the recordings that mention your question's
+words most, and the rest only by their summary; the line under the answers says how many were
+read whole, and the answer may point you at a meeting it could not read. With Anthropic, follow-up
+questions within a few minutes reuse the transcripts already sent at a fraction of the cost.
+Conversations are not saved. `echo-app ask "QUESTION" ID...` or `--collection NAME` does the same
+from the command line (`--json` gives each citation's recording and second).
+
 **Calendar.** In Settings → Calendar, paste your calendar's private address in iCal format, one
 per line: in Google Calendar it is in the calendar's settings, "Secret address in iCal format"; in
 Outlook or Teams, Settings → Calendar → Shared calendars → "Publish a calendar", the ICS link.

@@ -459,9 +459,9 @@ def test_polishing_items_in_their_view(window, lib, server, studio):
     rec = _rec(lib)
     window.model.refresh()
     _attach(window)
-    summary_view, view = window.views.views()
+    summary_view, view, _ask = window.views.views()
     assert isinstance(summary_view, SummaryView) and isinstance(view, ActionsView)
-    assert [b.text() for b in window.views.buttons] == ["Transcript", "Minutes", "Action items"]
+    assert [b.text() for b in window.views.buttons] == ["Transcript", "Minutes", "Action items", "Ask"]
     window._select(rec.id)
     assert not view.body.isVisibleTo(view) and view.placeholder.isVisibleTo(view)  # no minutes yet
     assert view.actions_scroll.widget().testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)  # opaque: scrolling moves, not repaints

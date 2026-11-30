@@ -108,7 +108,14 @@ link. Studio sends nothing and holds no mail account. It also works from the CLI
 - Depends on S4.
 - Echo base: none.
 
-### S6 Ask a recording (`add-studio-ask`), withdrawn
+### Ask, again (`add-studio-ask`)
+
+Ask returned on 2026-11-30 with the use case S6 and S7 lacked: the user names the scope (the
+shown recording, a few chosen ones, a collection) and everything in it is read whole, so there is
+no retrieval to miss. When the transcripts do not answer, it says so and quotes what comes
+closest. See the change's design for the budget and what happens beyond it.
+
+### S6 Ask a recording (first `add-studio-ask`), withdrawn
 
 Built, then removed after first use (`refine-studio-after-first-use`): it worked in principle but
 not well enough in practice. It returns with a concrete use case and stronger retrieval
