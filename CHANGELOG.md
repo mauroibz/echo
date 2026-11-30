@@ -5,14 +5,18 @@ tag.
 
 ## Unreleased
 
+## 1.8.0 - 2026-11-30
+
 ### Added
 
 - Studio: Ask, beside the transcript. Questions about the recording shown, a linked set, recordings
   added with Add… or a whole collection (Ask… in the list's menus). Answers come only from the
-  transcripts, cite recording and time (a click plays it), and say so when there is not enough
-  to answer, quoting what comes closest. Conversations are kept per recording, set, collection or
-  group of recordings, and Earlier reopens the wider ones. Same server and key as the minutes; with Anthropic the
-  transcripts are cached for follow-up questions. `echo-app ask "QUESTION" ID... | --collection NAME`.
+  transcripts, cite recording and time (a click plays it), and say so when there is not enough to
+  answer, quoting what comes closest. Conversations are kept per recording, set, collection or
+  group of recordings, and Earlier reopens the wider ones. Same server and key as the minutes; with
+  Anthropic the transcripts are cached for follow-up questions.
+  `echo-app ask "QUESTION" ID... | --collection NAME`.
+- Extensions: a `selection_actions` hook for the menu of several recordings or of a collection.
 
 ## 1.7.0 - 2026-11-27
 
