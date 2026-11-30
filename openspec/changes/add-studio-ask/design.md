@@ -55,8 +55,15 @@ Echo's list and collection menus need a way in: `selection_actions(recs, what) -
 callable)]`, called when the menu for several recordings or for a collection opens. `what`
 describes them ("3 recordings", "“Acme”"). Studio returns "Ask…".
 
-Conversations are kept in memory only: an answer is cheap to ask again and a saved one would go
-stale as transcripts are edited.
+Conversations are saved, per scope (changed after first use: the user left a recording and came
+back to an empty view). Plain files, as everything else: about one recording, `ask.json` in its
+folder, so it goes with the recording; about more, `<data>/ask/<key>.json`, where the key is the
+set's id, the collection's folded name (hashed) or the hash of the sorted recording ids, so asking
+about the same recordings again continues the conversation. A turn keeps the question, the answer
+as the model wrote it, when, the server and model, what was read whole, and its sources by number
+and recording id; links are made again when shown, and a deleted recording's citations stay plain
+text. Earlier lists the wider conversations. Only the last six turns go with a new question.
+`echo-app ask` does not save: scripts would fill the window's conversations.
 
 ## Decisions made while implementing
 
@@ -71,4 +78,8 @@ stale as transcripts are edited.
   shown subject changes from the set to the part.
 - Studio's `open_ask` shows the newest recording of the scope unless one of them is already shown,
   so the Ask view has a recording beside it.
+- The answer is saved from the worker thread, before the window hears of it, so leaving the
+  recording or the scope while a question runs loses nothing; the box is freed for the new scope.
+- A collection's conversation is the collection's while the scope covers all of its transcribed
+  recordings, so a recording added to it later does not start another.
 - The refusal message of `llm.complete` no longer says "summarize": it is shared by Ask.

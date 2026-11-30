@@ -10,11 +10,15 @@ comes closest instead. Citations are [N m:ss], recording N of the scope at that 
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
 
-from echo_app import export
-from echo_app.library import T_DONE, Recording, fold_tag
+from echo_app import collections, export
+from echo_app.fsutil import atomic_write_json, read_json
+from echo_app.library import T_DONE, Library, Recording, fold_tag
 
 from . import config, llm, summary
 
@@ -23,6 +27,7 @@ from . import config, llm, summary
 # context is unknown; summaries already send 60,000 characters in one request to them.
 BUDGET_ANTHROPIC = 500_000
 BUDGET_OTHER = 100_000
+HISTORY_TURNS = 6  # earlier questions and answers sent with a new one: a saved conversation grows for good
 PASSAGE_LINES = 3  # lines either side of a matching line, for one recording longer than the budget
 
 WHOLE, PASSAGES, SUMMARY, TITLE = "whole", "passages", "summary", "title"
@@ -163,6 +168,7 @@ def material(sources: list[Source], texts: dict[str, str]) -> str:
 
 
 def _history(history: list[tuple[str, str]]) -> str:
+    history = history[-HISTORY_TURNS:]
     if not history:
         return ""
     return "Earlier in this conversation:\n\n" + "\n\n".join(f"Q: {q}\nA: {a}" for q, a in history) + "\n\n"
@@ -239,6 +245,8 @@ def linked(text: str, sources: list[Source]) -> str:
 
     def link(n: int, at: float | None) -> str:
         rec = sources[n - 1].rec
+        if rec is None:  # deleted since the answer was given: the citation stays as it was
+            return f"{n} {export.stamp(at)}" if at is not None else str(n)
         when = export.stamp(at) if at is not None else ""
         label = when if one else " ".join(x for x in (_short(rec.meta.title), when) if x)
         return f"[{label or _short(rec.meta.title)}](echo:{rec.id}{f'@{at:g}' if at is not None else ''})"
@@ -276,3 +284,101 @@ def sent_note(answer: Answer) -> str:
         return "The recording is too long to send whole: only the passages with the question's words were read."
     return (f"Read whole: {whole} of {n} recordings, those that mention the question most; "
             "the rest only by their summary or title.")
+
+
+# ---- saved conversations ----
+#
+# A conversation is kept for good, as a file: about one recording in its folder (it goes when the
+# recording goes), about anything wider in the data folder's ask/, named after its scope, so asking
+# about the same set, collection or recordings again continues it.
+
+FILE = "ask.json"
+FOLDER = "ask"
+VERSION = 1
+
+
+@dataclass
+class Scope:
+    """What a conversation is about: "recording", "set", "collection" or "recordings"."""
+    kind: str
+    ids: list[str]
+    name: str = ""  # the set's id or the collection's name
+    what: str = ""  # as the view names it: "“Acme”", "3 recordings"
+
+
+def scope_for(lib: Library, recs, what: str = "", set_id: str = "") -> Scope:
+    ids = [r.id for r in transcribed(recs)] or [r.id for r in recs]
+    if set_id:
+        return Scope("set", ids, set_id, what)
+    if len(ids) == 1:
+        return Scope("recording", ids, "", what)
+    names = {collections.clean(r.meta.collection) for r in recs}
+    if len(names) == 1 and (name := names.pop()):
+        c = collections.get(lib, name)
+        if c is not None and {r.id for r in transcribed(c.recordings)} <= set(ids):
+            return Scope("collection", ids, c.name, what)
+    return Scope("recordings", ids, "", what)
+
+
+def path_of(lib: Library, scope: Scope) -> Path:
+    if scope.kind == "recording":
+        rec = lib.get(scope.ids[0])
+        return rec.path(FILE) if rec is not None else lib.data_dir / FOLDER / f"rec-{scope.ids[0]}.json"
+    if scope.kind == "set":
+        key = f"set-{scope.name}"
+    elif scope.kind == "collection":
+        key = "collection-" + hashlib.sha256(fold_tag(scope.name).encode()).hexdigest()[:16]
+    else:
+        key = "recs-" + hashlib.sha256(" ".join(sorted(scope.ids)).encode()).hexdigest()[:16]
+    return lib.data_dir / FOLDER / f"{key}.json"
+
+
+def load(lib: Library, scope: Scope) -> list[dict]:
+    """The scope's saved turns, oldest first: {question, answer, asked, server, model, sources, note}."""
+    try:
+        d = read_json(path_of(lib, scope))
+    except (OSError, ValueError):
+        return []
+    turns = d.get("turns") if isinstance(d, dict) else None
+    return [t for t in turns or [] if isinstance(t, dict) and isinstance(t.get("answer"), str)]
+
+
+def save_turn(lib: Library, scope: Scope, question: str, answer: Answer, cfg: config.Config | None = None) -> dict:
+    """Add a question and its answer to the scope's conversation; returns the turn saved."""
+    cfg = cfg or config.load()
+    p = path_of(lib, scope)
+    turn = {"question": question, "answer": answer.text,
+            "asked": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "server": config.host(cfg.llm_url), "model": cfg.llm_model, "note": sent_note(answer),
+            "sources": [{"n": s.n, "id": s.rec.id, "sent": s.how} for s in answer.sources]}
+    atomic_write_json(p, {"version": VERSION, "scope": {"kind": scope.kind, "ids": scope.ids, "name": scope.name,
+                                                        "what": scope.what},
+                          "turns": load(lib, scope) + [turn]}, mkdir=True)
+    return turn
+
+
+def forget(lib: Library, scope: Scope) -> None:
+    path_of(lib, scope).unlink(missing_ok=True)
+
+
+def sources_of(lib: Library, turn: dict) -> list[Source]:
+    """A saved turn's sources, numbered as when it was asked; a deleted recording's rec is None."""
+    out = []
+    for s in sorted(turn.get("sources") or [], key=lambda s: s.get("n", 0)):
+        out.append(Source(int(s.get("n", len(out) + 1)), lib.get(str(s.get("id", ""))), s.get("sent", WHOLE)))
+    return out
+
+
+def earlier(lib: Library) -> list[tuple[Scope, dict]]:
+    """The saved conversations about more than one recording, newest question first: (scope, last turn)."""
+    out = []
+    for p in (lib.data_dir / FOLDER).glob("*.json"):
+        try:
+            d = read_json(p)
+            sc, turns = d["scope"], d["turns"]
+            scope = Scope(sc["kind"], list(sc["ids"]), sc.get("name", ""), sc.get("what", ""))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if turns and scope.kind != "recording":
+            out.append((scope, turns[-1]))
+    return sorted(out, key=lambda x: x[1].get("asked", ""), reverse=True)
