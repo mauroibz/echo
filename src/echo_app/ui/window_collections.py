@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
-from .. import bundle, collections, importer
+from .. import bundle, collections, extensions, importer
 from .collections import CollectionDialog, IconPicker
 from .common import icon
 
@@ -48,6 +48,13 @@ class CollectionsMixin:
         if where != self.model.collection():
             self.model.set_collection(where)
             self.collection_bar.set_open(self.model.collection())
+
+    def _extension_actions(self, menu: QMenu, recs, what: str):
+        """What extensions do with several recordings at once (Studio's Ask), in their menu."""
+        if not recs:
+            return
+        for text, ic, fn in extensions.gather("selection_actions", recs, what):
+            menu.addAction(icon(ic), text, fn)
 
     # ---- filing ----
     def _selected_recordings(self):
@@ -116,6 +123,7 @@ class CollectionsMixin:
         a.setChecked(here)
         m.addSeparator()
         m.addAction(icon("share"), "Bundle…", lambda: self.bundle_collection(name))
+        self._extension_actions(m, sorted(c.recordings, key=lambda r: r.meta.created), f"“{c.name}”")
         m.addAction(icon("rename"), "Rename…", lambda: self.rename_collection(name))
         m.addAction("Icon…", lambda: self.pick_collection_icon(name))
         m.addSeparator()

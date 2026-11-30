@@ -75,6 +75,8 @@ class LibraryActionsMixin:
             m = QMenu(self)
             m.addAction(icon("link"), f"Link {len(self._selected_keys())} recordings", self.link_selected)
             m.addAction(icon("share"), f"Bundle {len(self._selected_keys())} recordings…", self.bundle_selected)
+            recs = self._selected_recordings()
+            self._extension_actions(m, recs, f"{len(recs)} recordings")
             self._collection_menu(m)
             m.addAction("Icon…", self.pick_icon)
             m.addSeparator()
