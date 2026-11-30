@@ -28,6 +28,8 @@ Echo only has to read all of it and say honestly when the answer is not there.
 - The same server, model and key as summaries (Settings, Summaries). With Anthropic, the
   transcripts are marked for prompt caching, so follow-up questions in the next minutes cost a
   tenth of the first.
+- Conversations are kept, per scope: a recording's in its folder, a wider one in the data folder,
+  listed under Earlier. Start over deletes one after asking.
 - `echo-app ask "QUESTION" ID... | --collection NAME [--json]` for scripts and agents.
 
 ## Capabilities

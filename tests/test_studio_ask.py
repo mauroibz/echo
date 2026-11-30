@@ -162,14 +162,19 @@ def test_ask_view(window, lib, server, studio):
     view.ask()
     assert wait_until(lambda: not view.busy and view.turns)
     assert "No hay información suficiente" in view.text.toPlainText()
-    assert view.turns[0][2].endswith(f"[[0:06](echo:{a.id}@6)].")
-    # Another recording shown: a new conversation about it.
+    assert f"[0:06](echo:{a.id}@6)" in view._shown(view.turns[0])
+    assert ask.load(lib, ask.scope_for(lib, [lib.get(a.id)]))[0]["question"] == "¿Qué precio se acordó?"
+    # Another recording shown: its own conversation (none yet); back again, the first one is there.
     window._select(b.id)
     pump(50)
     assert view.turns == [] and [r.id for r in view.scope()] == [b.id]
+    window._select(a.id)
+    pump(50)
+    assert [t["question"] for t in view.turns] == ["¿Qué precio se acordó?"]
+    assert "No hay información suficiente" in view.text.toPlainText()
     # Widened: the scope stays while a citation opens another recording.
     view.set_scope([lib.get(a.id), lib.get(b.id)], "2 recordings")
-    assert view.only_btn.isVisibleTo(view) and "2 recordings" in view.scope_label.text()
+    assert view.only_btn.isVisibleTo(view) and "2 recordings" in view.scope_label.text() and view.turns == []
     server.reply = REPLY
     view.box.setText("¿Qué precio?")
     view.ask()
@@ -180,7 +185,66 @@ def test_ask_view(window, lib, server, studio):
     pump(50)
     assert window.current().id == a.id and len(view.scope()) == 2 and view.turns
     view.unpin()
-    assert [r.id for r in view.scope()] == [a.id] and view.turns == []
+    assert [r.id for r in view.scope()] == [a.id] and len(view.turns) == 1
+    # The wider conversation comes back from Earlier.
+    view._fill_earlier()
+    acts = view.earlier_menu.actions()
+    assert len(acts) == 1 and "2 recordings" in acts[0].text() and "¿Qué precio?" in acts[0].text()
+    acts[0].trigger()
+    assert len(view.scope()) == 2 and [t["question"] for t in view.turns] == ["¿Qué precio?"]
+
+
+def test_an_answer_is_kept_when_the_user_leaves(window, lib, server, studio, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    a, b = _two(lib)
+    window.model.refresh()
+    _attach(window)
+    _k, view = _view(window)
+    window._select(a.id)
+    view.box.setText("¿Qué precio?")
+    view.ask()
+    window._select(b.id)  # gone before the answer arrives
+    assert wait_until(lambda: ask.load(lib, ask.scope_for(lib, [lib.get(a.id)])))
+    pump(50)
+    assert view.turns == [] and not view.busy and view.box.isEnabled()
+    window._select(a.id)
+    pump(50)
+    assert len(view.turns) == 1
+    # Start over asks first, then deletes it.
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    view.clear()
+    assert len(view.turns) == 1
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    view.clear()
+    assert view.turns == [] and not lib.get(a.id).path(ask.FILE).exists()
+
+
+def test_saved_conversations(tmp_path, server):
+    lib = Library(tmp_path / "data")
+    a, b = _two(lib)
+    c = _rec(lib, "Otra charla")
+    collections.file([a, b], "Acme")
+    a, b = lib.get(a.id), lib.get(b.id)
+    one = ask.scope_for(lib, [a])
+    assert one.kind == "recording" and ask.path_of(lib, one) == a.path(ask.FILE)
+    coll = ask.scope_for(lib, [a, b], "“Acme”")
+    assert coll.kind == "collection" and coll.name == "Acme"
+    loose = ask.scope_for(lib, [b, c])
+    assert loose.kind == "recordings" and ask.path_of(lib, loose) == ask.path_of(lib, ask.scope_for(lib, [c, b]))
+    assert ask.path_of(lib, loose) != ask.path_of(lib, coll)
+    server.reply = REPLY
+    for n in range(ask.HISTORY_TURNS + 2):
+        answer = ask.ask([a, b], f"Pregunta {n}", [(t["question"], t["answer"]) for t in ask.load(lib, coll)])
+        ask.save_turn(lib, coll, f"Pregunta {n}", answer)
+    turns = ask.load(lib, coll)
+    assert len(turns) == ask.HISTORY_TURNS + 2 and turns[0]["sources"][1] == {"n": 2, "id": b.id, "sent": "whole"}
+    _system, user = _prompt(server.requests[-1])
+    assert "Q: Pregunta 0" not in user and f"Q: Pregunta {ask.HISTORY_TURNS}" in user  # only the last ones go
+    assert [sc.kind for sc, _t in ask.earlier(lib)] == ["collection"]
+    lib.delete(b)  # a recording deleted since: its citation stays as plain text
+    gone = ask.linked(turns[0]["answer"], ask.sources_of(lib, turns[0]))
+    assert f"(echo:{a.id}@6)" in gone and "[2 1:05]" in gone
 
 
 def test_ask_from_the_menus(window, lib, server, studio):

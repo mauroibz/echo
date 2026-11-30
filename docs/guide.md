@@ -527,8 +527,15 @@ the whole linked set). When you do not remember in which meeting something came 
 **Add…** checks other recordings or whole collections, and in the list, **Ask…** in the menu of
 several selected recordings or of a collection opens Ask about them. A citation such as
 [Reunión con Acme 14:05] opens that recording and plays from there, and the wider scope stays
-while you follow citations; **Only this recording** goes back to the one shown, **Start over**
-forgets the conversation.
+while you follow citations; **Only this recording** goes back to the one shown.
+
+Conversations are kept: leave the recording, close Echo, come back, and the questions and answers
+are there to go on with, each with the day it was asked. A recording's is in its folder
+(`ask.json`, deleted with it); one about several recordings, a set or a collection is in the data
+folder's `ask/`, and comes back when you ask about the same ones again, or from **Earlier**, which
+lists them newest first. **Start over** deletes the conversation after asking. Only the last six
+questions and answers are sent along with a new question, so a long conversation does not grow
+what each question costs.
 
 Answers come only from the transcripts. When they do not say enough to answer, Ask says so
 instead of guessing, and quotes the passages that come closest with their times, or says that
@@ -538,8 +545,9 @@ speakers' names: up to about 500,000 characters (some ten hours of talk) with An
 words most, and the rest only by their summary; the line under the answers says how many were
 read whole, and the answer may point you at a meeting it could not read. With Anthropic, follow-up
 questions within a few minutes reuse the transcripts already sent at a fraction of the cost.
-Conversations are not saved. `echo-app ask "QUESTION" ID...` or `--collection NAME` does the same
-from the command line (`--json` gives each citation's recording and second).
+`echo-app ask "QUESTION" ID...` or `--collection NAME` does the same
+from the command line (`--json` gives each citation's recording and second); those answers are
+not added to the window's conversations.
 
 **Calendar.** In Settings → Calendar, paste your calendar's private address in iCal format, one
 per line: in Google Calendar it is in the calendar's settings, "Secret address in iCal format"; in

@@ -8,6 +8,8 @@
   status of what was sent; opened from the menus; UI tests offscreen
 - [x] 1.5 `echo-app ask` with `--collection` and `--json`; tests
 - [x] 1.6 Docs: guide, design, studio roadmap, agent skill, changelog
+- [x] 1.8 Conversations saved per scope (recording folder, data folder's ask/), Earlier menu,
+  Start over confirms; only the last six turns sent; tests
 - [ ] 1.7 Needs a person: ask real questions on the user's own recordings through their server
 
 ## Blocked

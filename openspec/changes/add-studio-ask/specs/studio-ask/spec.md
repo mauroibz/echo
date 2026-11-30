@@ -13,6 +13,18 @@ user follows citations, until the user returns it to the shown recording or star
 - **THEN** the answer cites the recording and time where it was said, and clicking the citation
   plays that recording from there while the view keeps the three in scope
 
+### Requirement: Conversations are kept
+Ask SHALL save each question and answer as soon as the answer arrives, in a file per scope: the
+recording's folder for one recording, the data folder for several, a set or a collection. Showing
+a scope again SHALL show its conversation, and Earlier SHALL list the conversations about several
+recordings. Start over SHALL delete the conversation only after the user confirms. Only the last
+six turns SHALL be sent with a new question.
+
+#### Scenario: Leaving and coming back
+- **WHEN** the user asks about a recording, opens another one before the answer arrives, and
+  comes back
+- **THEN** the question and its answer are there, and they are still there after Echo restarts
+
 ### Requirement: No answer without enough information
 Ask SHALL instruct the model to answer only from the transcripts sent, and, when they do not hold
 enough to answer, to say so first and not answer, quoting the passages that come closest with
