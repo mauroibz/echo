@@ -22,6 +22,9 @@ are already recorded apart, so nothing needs guessing.
   speakerphone sending the user's voice back, or a microphone hearing the call) is found by its
   words and dropped, with no level tied to a microphone or a computer.
 - A change of side starts a paragraph.
+- A call's microphone is one speaker, the user, and is not cut, unless a setting (Settings, on by
+  default) or the recording's ⋯ menu says others in the room speak at it; then it is cut and
+  clustered like the computer audio.
 
 ## Capabilities
 
@@ -31,7 +34,9 @@ are already recorded apart, so nothing needs guessing.
 
 ## Impact
 
-`src/echo_app/worker/service.py`, `planning.py` and `speakers.py`; `tests/test_worker.py`,
+`src/echo_app/worker/service.py`, `planning.py` and `speakers.py`; `settings.py`
+(`call_mic_alone`), `library.py` (`mic_alone`), `transcription.py`, the transcript's ⋯ menu and
+Settings; `tests/test_worker.py`,
 `test_planning.py`, `test_speakers.py`; `docs/design.md`, `docs/guide.md`, CHANGELOG. Transcripts
 of calls gain a `track` per passage. Recordings that are not calls are unchanged, and their
 partial results still resume.

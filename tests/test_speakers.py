@@ -157,6 +157,25 @@ def test_naming_in_the_editor(window, lib, tmp_path):
     tp.editor.margin.grab()
 
 
+def test_mic_alone_toggle_on_a_call(window, lib, tmp_path):
+    from echo_app import settings, transcription
+
+    rec = _with_speakers(lib, tmp_path)
+    window._select(rec.id)
+    pump(200)
+    tp = window.transcript
+    assert not tp.act_mic_alone.isVisible()  # not a call
+    rec.update(tracks=["mic", "computer"])
+    tp.refresh()
+    assert tp.act_mic_alone.isVisible() and tp.act_mic_alone.isChecked()  # the setting's default
+    tp.act_mic_alone.setChecked(False)
+    assert lib.get(rec.id).meta.mic_alone is False and not transcription.mic_alone(lib.get(rec.id))
+    settings.save(settings.Settings(call_mic_alone=False))
+    rec.update(mic_alone=None)
+    tp.refresh()
+    assert not tp.act_mic_alone.isChecked()  # follows the setting until the recording says otherwise
+
+
 def test_label_per_track_keeps_sides_apart_and_mic_first():
     passages = [(i * 10.0, i * 10.0 + 9) for i in range(5)]
     embs = {0: _voice(1), 1: _voice(1), 3: _voice(1), 4: _voice(1)}  # one voice; passage 2 is short
@@ -222,6 +241,18 @@ def test_worker_labels_a_call_by_track(tmp_path, monkeypatch):
     assert [s["speaker"] for s in t["segments"]] == [2, 1, 2, 1]
     assert t["speakers"]["count"] == 2 and t["speakers"]["tracks"] == {"1": 0, "2": 1}
     assert "me" not in t["speakers"] and rec.meta.speakers == {}  # nobody's name is known
+
+
+def test_a_call_with_others_at_the_microphone(tmp_path, monkeypatch):
+    """Two voices on the microphone: one speaker when the user is alone there, two when not."""
+    lib_ = Library(tmp_path / "data")
+    rec = _call(lib_, tmp_path, sides=(0, 0, 1, 0))
+    _embedder(monkeypatch, [1, 3, 2, 3])
+    assert [s["speaker"] for s in _process(lib_, rec)["segments"]] == [1, 1, 2, 1]
+    rec.update(mic_alone=False, speakers={})
+    t = _process(lib_, rec)
+    assert [s["speaker"] for s in t["segments"]] == [1, 2, 3, 2]
+    assert t["speakers"]["tracks"] == {"1": 0, "2": 0, "3": 1}
 
 
 def test_call_names_the_user_and_learns_their_voice(tmp_path, monkeypatch):

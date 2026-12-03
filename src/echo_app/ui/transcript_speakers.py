@@ -428,6 +428,17 @@ class SpeakersMixin:
         if not off and not (rec.transcript() or {}).get("speakers"):
             self.message.emit("Transcribe again to label the speakers of this recording.")
 
+    def set_mic_alone(self, alone: bool):
+        """Whether this call's microphone had the user alone; it takes effect when transcribed again."""
+        rec = self.rec
+        if rec is None:
+            return
+        rec.update(mic_alone=alone)
+        self.act_mic_alone.setChecked(alone)
+        self.changed.emit(rec.id)
+        if (rec.transcript() or {}).get("segments"):
+            self.message.emit("Transcribe again to label the voices at your microphone this way.")
+
     # ---- correcting who said what ----
     def _speaker_menu_items(self, menu, pos: int):
         """Said by, undoing a fix and joining paragraphs, at the top of the editor's menu."""
