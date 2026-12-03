@@ -21,6 +21,7 @@ from .. import locks
 from ..fsutil import atomic_write_json, read_json
 from ..library import ERROR, PROGRESS, READY, RELABELED, REQUESTED, TRANSCRIPT, VOICEPRINTS, Library, Recording
 from . import planning
+from ..transcription import mic_alone
 
 log = logging.getLogger(__name__)
 
@@ -311,6 +312,7 @@ class Worker:
                "style": info.get("style_context"), "language": language}
         if call:
             key["tracks"] = 2  # regions, turns and results are per track; a partial from before is not
+            key["mic_alone"] = mic_alone(rec)  # whether the microphone is cut and clustered too
         partial = self._load_partial(rec, key)
         if partial.get("regions") is None:
             last = [0.0]
@@ -463,8 +465,8 @@ class Worker:
     def _passages(self, rec: Recording, requested_at, partial: dict, sources: list[np.ndarray],
                   started: float) -> list[planning.Passage]:
         """The passages to transcribe, cut where someone interrupts. A call's come from both tracks
-        in order of time, each marked with its track; only the computer audio is cut, since the
-        microphone has the user alone."""
+        in order of time, each marked with its track; its microphone is cut too only when others
+        in the room speak there (mic_alone)."""
         call = len(sources) > 1
         regions = partial["regions"] if call else [partial["regions"]]
         planned = []
@@ -473,14 +475,18 @@ class Worker:
             for p in ps:
                 p.track = k
             planned.append(ps)
-        cut = len(sources) - 1  # the computer audio of a call, or the one source
+        cut = [k for k in range(len(sources)) if not (call and k == 0 and mic_alone(rec))]
         if "turns" not in partial:
             # A job resumed from before interruptions were found was planned without cuts; its
-            # results are numbered by those passages, so it stays that way.
-            partial["turns"] = [] if partial.get("results") else \
-                self._turns(rec, requested_at, planned[cut], sources[cut], started, call)
+            # results are numbered by those passages, so it stays that way. A call's are per track.
+            turns = [[] if partial.get("results") or k not in cut else
+                     self._turns(rec, requested_at, planned[k], sources[k], started, call)
+                     for k in range(len(sources))]
+            partial["turns"] = turns if call else turns[0]
             atomic_write_json(rec.path(PARTIAL), partial)
-        planned[cut] = planning.cut(planned[cut], partial["turns"], quietest_fn(sources[cut]))
+        turns = partial["turns"] if call else [partial["turns"]]
+        for k in cut:
+            planned[k] = planning.cut(planned[k], turns[k], quietest_fn(sources[k]))
         if not call:
             return planned[0]
         passages = sorted(planned[0] + planned[1], key=lambda p: (p.start, p.track))
@@ -553,7 +559,7 @@ class Worker:
         interrupting = [p.interrupting for p in passages] if any(p.interrupting for p in passages) else None
         sides = [p.track for p in passages] if len(sources) > 1 else None
         labels, centroids = speakers.label(spans, embs, tracks=sides, interrupting=interrupting,
-                                           glimpses=glimpses, alone=(0,) if sides else ())
+                                           glimpses=glimpses, alone=(0,) if sides and mic_alone(rec) else ())
         tracks = _speaker_tracks(labels, sides, spans) if sides is not None else None
         if not centroids:
             return None

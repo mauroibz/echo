@@ -18,6 +18,15 @@ SPEED_JOBS = 10  # the speed estimate averages this many recent jobs
 EXPECTED_MIN_PER_HOUR = {features.CUDA: 1.0, features.CPU: 5.0}
 
 
+def mic_alone(rec: Recording) -> bool:
+    """Whether a call's microphone has the user alone: then it is one speaker and is not cut at
+    changes of voice. Off for a call with others in the room at the microphone; the recording's
+    own choice wins over the setting."""
+    if rec.meta.mic_alone is not None:
+        return rec.meta.mic_alone
+    return settings.load()[0].call_mic_alone
+
+
 def lock_path() -> Path:
     return paths.runtime_dir() / "worker.lock"
 

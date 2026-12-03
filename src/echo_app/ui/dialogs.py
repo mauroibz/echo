@@ -629,6 +629,11 @@ class SettingsDialog(QDialog):
         self.your_name.setToolTip("Echo learns your voice when you answer \"It's me\" for a speaker, and from the "
                                   "microphone side of recorded calls. Voices stay on this computer.")
         form.addRow("Your name", self.your_name)
+        self.mic_alone = QCheckBox("In recorded calls, only I speak at my microphone")
+        self.mic_alone.setToolTip("Your side of a call is then one speaker, you. Turn it off if others in the "
+                                  "room join calls at your microphone; a recording's ⋯ menu can say otherwise.")
+        self.mic_alone.setChecked(self.cfg.call_mic_alone)
+        form.addRow("", self.mic_alone)
         row = QHBoxLayout()
         self.data_dir = QLineEdit(str(self.cfg.data_path))
         row.addWidget(self.data_dir, 1)
@@ -766,6 +771,7 @@ class SettingsDialog(QDialog):
         if self.cfg.your_name and name and name != self.cfg.your_name:
             dictionary.rename_voice(self.cfg.your_name, name)
         self.cfg.your_name = name
+        self.cfg.call_mic_alone = self.mic_alone.isChecked()
         self.cfg.channels = self.channels.currentData()
         self.cfg.auto_transcribe = self.auto.isChecked()
         self.cfg.use_adapter = self.adapter.isChecked()
