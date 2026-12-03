@@ -10,12 +10,12 @@ from datetime import date, datetime
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QMouseEvent
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QToolButton,
+                               QVBoxLayout, QWidget)
 
-from echo_app import collections
+from echo_app import collections, recorder
 from echo_app.ui import theme
-from echo_app.ui.common import fmt_duration
+from echo_app.ui.common import fmt_duration, icon
 
 from . import actions, calendar, data, marks, summary
 from .actions_ui import fmt_due
@@ -173,7 +173,9 @@ class MinutesCard(QFrame):
 class ComingUp(QWidget):
     """The meetings of the next days, by day, each with a switch: recorded when it starts or not.
     A meeting with a video link starts on (when recording meetings is on in Settings); one without
-    starts off and can be turned on (an in-person meeting)."""
+    starts off and can be turned on (an in-person meeting). Each one not recorded yet can be
+    recorded now, for a meeting held at another time than the calendar says; today's that ended in
+    the calendar without a recording stay listed for that."""
 
     def __init__(self, meetings):
         super().__init__()
@@ -193,6 +195,7 @@ class ComingUp(QWidget):
         self.lay.addLayout(head)
         self.lay.addSpacing(10)
         evs = calendar.upcoming(now, hours=COMING_DAYS * 24) if calendar.enabled() else []
+        evs = self.meetings.recordable(now) + evs
         if not evs:
             self.lay.addWidget(label(f"Nothing in the next {COMING_DAYS} days.", 1.0, dim=True))
             return
@@ -217,7 +220,7 @@ class ComingUp(QWidget):
         rl = QHBoxLayout(row)
         rl.setContentsMargins(14, 10, 12, 10)
         rl.setSpacing(12)
-        tl = label(f"{start:%H:%M}", 1.05, QFont.Weight.ExtraBold, tabular=True)
+        tl = label(f"{start:%H:%M}", 1.05, QFont.Weight.ExtraBold, tabular=True, dim=ev.end <= now)
         tl.setFixedWidth(46)
         rl.addWidget(tl, 0, Qt.AlignmentFlag.AlignTop)
         col = QVBoxLayout()
@@ -225,6 +228,9 @@ class ComingUp(QWidget):
         col.addWidget(label(ev.title, 1.0, QFont.Weight.Bold, wrap=True))
         people = [a.name or a.email.split("@")[0] for a in ev.attendees if a.status != "DECLINED"]
         bits = [f"{minutes_long((ev.end - ev.start).total_seconds())}"]
+        passed = ev.end <= now
+        if passed:
+            bits.append(f"ended at {ev.end.astimezone(now.tzinfo):%H:%M} in the calendar")
         bits.append("video call" if ev.link else "no video link")
         if people:
             bits.append(", ".join(people[:2]) + (f" +{len(people) - 2}" if len(people) > 2 else ""))
@@ -238,11 +244,27 @@ class ComingUp(QWidget):
         elif self.meetings.was_started(ev):
             rl.addWidget(label("Recorded", 0.85, dim=True), 0, Qt.AlignmentFlag.AlignVCenter)
         else:
-            on = self.meetings.will_record(ev)
-            sw = Toggle(on, f"Record “{ev.title}” when it starts")
-            sw.toggled.connect(lambda v, e=ev: self.meetings.set_record(e, v))
-            rl.addWidget(sw, 0, Qt.AlignmentFlag.AlignVCenter)
+            if self.meetings.window.recording_id() is None:
+                rl.addWidget(self._now_button(ev), 0, Qt.AlignmentFlag.AlignVCenter)
+            if not passed:
+                on = self.meetings.will_record(ev)
+                sw = Toggle(on, f"Record “{ev.title}” when it starts")
+                sw.toggled.connect(lambda v, e=ev: self.meetings.set_record(e, v))
+                rl.addWidget(sw, 0, Qt.AlignmentFlag.AlignVCenter)
         return row
+
+    def _now_button(self, ev) -> QToolButton:
+        """Record the meeting now: it moved, or began early or late."""
+        b = QToolButton()
+        b.setObjectName("recordNow")
+        b.setIcon(icon("audio-lines", "coral_deep"))
+        b.setAutoRaise(True)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        tip = f"Record “{ev.title}” now"
+        b.setToolTip(tip + ", with its title and who was invited: for a meeting held at another time")
+        b.setAccessibleName(tip)
+        b.clicked.connect(lambda _c=False, e=ev: self.meetings.record_now(e))
+        return b
 
 
 class HomeScreen(QWidget):
@@ -341,12 +363,18 @@ class HomeScreen(QWidget):
         col = QVBoxLayout()
         col.setSpacing(12)
         started = datetime.fromisoformat(rec.meta.created).strftime("%H:%M") if rec else ""
-        col.addWidget(label(("RECORDING · STARTED WITH THE CALENDAR AT " if active and active[0] == rid
-                             else "RECORDING · SINCE ") + started, 0.9, eyebrow=True))
+        self.state = label(("RECORDING · STARTED WITH THE CALENDAR AT " if active and active[0] == rid
+                            and self.meetings.auto_stop else "RECORDING · SINCE ") + started, 0.9, eyebrow=True)
+        self._state_text = self.state.text()
+        col.addWidget(self.state)
         self.clock = label("0:00", 6.0, QFont.Weight.ExtraBold, tabular=True)
         col.addWidget(self.clock)
         col.addWidget(label(rec.meta.title if rec else "", 2.2, QFont.Weight.ExtraBold, wrap=True))
-        if ev is not None:
+        if ev is not None and active is not None and active[0] == rid and not self.meetings.auto_stop:
+            # Recorded now, at another time than the calendar's: its end is not this one's.
+            col.addWidget(label(f"In the calendar from {ev.start.astimezone():%H:%M} to {ev.end.astimezone():%H:%M}",
+                                1.1, dim=True))
+        elif ev is not None:
             col.addWidget(label(f"Event ends at {ev.end.astimezone():%H:%M}", 1.1, dim=True))
         self.notes = QPlainTextEdit(rec.meta.notes if rec else "")
         self.notes.setPlaceholderText("Your notes: they lead the minutes")
@@ -358,8 +386,15 @@ class HomeScreen(QWidget):
         stop = QPushButton("Stop recording")
         theme.set_role(stop, stop=True)
         stop.clicked.connect(self.window.stop_recording)
+        # A meeting recorded by itself that has not begun: pause until it does. The panel's toggle,
+        # as Ctrl+Shift+R, the dock and the tray do.
+        self.pause = QPushButton("Pause")
+        theme.set_role(self.pause, quiet=True)
+        self.pause.clicked.connect(self._toggle_pause)
         row = QHBoxLayout()
+        row.setSpacing(10)
         row.addWidget(stop)
+        row.addWidget(self.pause)
         row.addStretch(1)
         col.addLayout(row)
         self.hero_lay.addLayout(col, 3)
@@ -367,16 +402,26 @@ class HomeScreen(QWidget):
             self.hero_lay.addLayout(self._invited(ev), 2)
         self._update_clock()
 
+    def _toggle_pause(self):
+        self.window.recorder_panel.toggle_pause()
+        self._update_clock()
+
     def _update_clock(self):
         sess = self.window.recorder_panel.session
         if sess is None or not hasattr(self, "clock"):
             return
         try:
-            elapsed = sess.status().get("elapsed", 0)
+            st = sess.status()
         except Exception:  # noqa: BLE001 - a status read racing the stop
             return
+        paused = st.get("state") == recorder.S_PAUSED
         try:
-            self.clock.setText(fmt_duration(elapsed))
+            self.clock.setText(fmt_duration(st.get("elapsed", 0)))
+            self.clock.setStyleSheet(f"color: {theme.current().amber};" if paused else "")
+            self.state.setText("PAUSED · NOTHING IS RECORDED UNTIL YOU RESUME" if paused else self._state_text)
+            self.pause.setText("Resume" if paused else "Pause")
+            self.pause.setIcon(theme.tinted("play" if paused else "pause", "on_deep"))
+            self.pause.setToolTip(("Resume" if paused else "Pause") + " recording (Ctrl+Shift+R)")
         except RuntimeError:
             pass  # the hero was rebuilt as the recording stopped
 
@@ -463,16 +508,17 @@ class HomeScreen(QWidget):
             status.addWidget(skip)
         elif self.meetings.is_skipped(ev) or ev.start > datetime.now().astimezone():
             status.addWidget(label("Not recording this one", 1.0, dim=True))
-            undo = QPushButton("Record it")
+            undo = QPushButton("Record when it starts")
             theme.set_role(undo, quiet=True)
-            undo.setToolTip("Record this meeting when it starts")
+            undo.setToolTip("Record this meeting by itself when it starts")
             undo.clicked.connect(lambda: self.meetings.set_record(ev, True))
             status.addWidget(undo)
         status.addStretch(1)
         side.addLayout(status)
-        # Under way and not recording (started without Echo, or skipped): record it, named after it.
-        if ev.start <= datetime.now().astimezone() < ev.end and not self.meetings.was_started(ev):
-            side.addLayout(self._record_row(ev.title))
+        # Not recorded yet: record it now, with its title and attendees. Under way, it started without
+        # Echo or was skipped; ahead, it began earlier than the calendar says.
+        if not self.meetings.was_started(ev):
+            side.addLayout(self._record_row(ev, ev.start <= datetime.now().astimezone()))
         self.hero_lay.addWidget(side_w, 2, Qt.AlignmentFlag.AlignBottom)
 
     def _empty(self):
@@ -495,15 +541,15 @@ class HomeScreen(QWidget):
             col.addLayout(row)
         self.hero_lay.addLayout(col, 1)
 
-    def _record_row(self, title: str) -> QHBoxLayout:
-        """Record this meeting, as the rail's Record (Ctrl+R) does, named after it."""
+    def _record_row(self, ev, under_way: bool) -> QHBoxLayout:
+        """Record this meeting now, as the rail's Record (Ctrl+R) does, with its title and attendees."""
         row = QHBoxLayout()
         row.setSpacing(12)
-        b = QPushButton("Record this meeting")
+        b = QPushButton("Record this meeting" if under_way else "Record it now")
         b.setIcon(theme.tinted("audio-lines", "deep_top"))
         theme.set_role(b, record=True)
-        b.setToolTip("Start recording (Ctrl+R)")
-        b.clicked.connect(lambda: self.window.start_recording(title))
+        b.setToolTip("Start recording this meeting" + ("" if under_way else ": it began earlier than the calendar says"))
+        b.clicked.connect(lambda: self.meetings.record_now(ev))
         row.addWidget(b)
         row.addStretch(1)
         return row

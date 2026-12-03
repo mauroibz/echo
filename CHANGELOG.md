@@ -5,6 +5,14 @@ tag.
 
 ## Unreleased
 
+### Added
+
+- Studio: Pause and Resume on the Briefing while recording; a meeting recorded by itself that
+  was paused stops that much later.
+- Studio: Record now on a meeting in Coming up (and Record it now on the next one) records it
+  straight away with its title, invitation and attendees, for meetings held at another time
+  than the calendar says. Today's meetings that passed unrecorded stay listed for that.
+
 ### Changed
 
 - Calls: each track is transcribed on its own and the two are merged by time, instead of

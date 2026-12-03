@@ -6,6 +6,13 @@ is for. A meeting is started at most once: when the user stops it early, or turn
 Briefing before it starts, Studio leaves it alone. The user can also turn on a meeting without a
 link (an in-person one). What was started, skipped or wanted is kept in a small state file, so
 restarting Echo in the middle of a meeting does not start it again.
+
+Calendars are often wrong about when a meeting happens. A meeting recorded by itself that has not
+begun yet can be paused until it does; the stop after its end moves back by as long as the
+recording was paused. A meeting moved to another time without the calendar knowing (today's, also
+one whose slot has passed, or a later one) can be recorded now from the Briefing: the recording
+takes the meeting's title, attendees and invitation as if it had started by itself, is not stopped
+by the calendar's end time, and the meeting is not started again at its calendar time.
 """
 
 from __future__ import annotations
@@ -15,7 +22,7 @@ from datetime import datetime, timedelta
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from echo_app import paths
+from echo_app import paths, recorder
 from echo_app.fsutil import atomic_write_json, read_json
 from echo_app.ui.common import run_task
 
@@ -47,7 +54,10 @@ class Meetings(QObject):
         self.window = window
         self.library = window.library
         self.active: tuple[str, ics.Event] | None = None  # (recording id, event) Studio is recording
-        self._starting: ics.Event | None = None
+        self.auto_stop = False  # whether the calendar's end stops it (it started by itself)
+        self._starting: tuple[ics.Event, bool] | None = None  # (event, started by itself)
+        self._paused_at: datetime | None = None  # when the tick first saw the recording paused
+        self._paused_s = 0.0  # how long it was paused before, which moves the stop back
         self._state = self._load()
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self.refresh)
@@ -121,21 +131,77 @@ class Meetings(QObject):
     def is_wanted(self, ev: ics.Event) -> bool:
         return key(ev) in self._state["wanted"]
 
+    def recordable(self, now: datetime | None = None) -> list[ics.Event]:
+        """Today's meetings that ended in the calendar without being recorded, then those coming up:
+        what "Record now" is offered on, for a meeting held at another time than the calendar's."""
+        now = now or datetime.now().astimezone()
+        if not calendar.enabled():
+            return []
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return [e for e in calendar.events(midnight, now) if not e.all_day and e.end <= now
+                and not self.was_started(e) and key(e) not in self._recorded_today(midnight)]
+
+    def _recorded_today(self, midnight: datetime) -> set[str]:
+        """The meetings today's recordings belong to (one recorded by hand and matched by its time)."""
+        out = set()
+        for rec in self.library.all():
+            try:
+                if datetime.fromisoformat(rec.meta.created).astimezone() < midnight:
+                    continue
+            except ValueError:
+                continue
+            ev = calendar.event_of(rec)
+            if ev is not None:
+                out.add(key(ev))
+        return out
+
+    def record_now(self, ev: ics.Event) -> bool:
+        """Record the meeting now, whatever the calendar's time: it was moved, or started early or
+        late. False when something is being recorded already."""
+        if self.window.recording_id() is not None or self._starting is not None:
+            self.message.emit("Something is being recorded: stop it first.")
+            return False
+        self._starting = (ev, False)
+        if not self.window.start_recording(ev.title):
+            self._starting = None
+            return False
+        self._state["started"][key(ev)] = datetime.now().astimezone().isoformat()  # not again at its time
+        self._state["wanted"].pop(key(ev), None)
+        self._save()
+        return True
+
+    def paused(self) -> bool:
+        sess = self.window.recorder_panel.session
+        try:
+            return sess is not None and sess.status().get("state") == recorder.S_PAUSED
+        except Exception:  # noqa: BLE001 - a status read racing the stop
+            return False
+
     # ---- recording the meetings ----
     def tick(self, now: datetime | None = None):
         now = now or datetime.now().astimezone()
         if self.active is not None:
             rid, ev = self.active
-            if self.window.recording_id() == rid and now > ev.end + timedelta(seconds=STOP_AFTER_S):
+            if not self.auto_stop or self.window.recording_id() != rid:
+                return
+            # Paused while the meeting had not begun (or during a break): it ends that much later.
+            # Measured at the tick, so to within TICK_MS; while paused it is never stopped.
+            if self.paused():
+                self._paused_at = self._paused_at or now
+                return
+            if self._paused_at is not None:
+                self._paused_s += max(0.0, (now - self._paused_at).total_seconds())
+                self._paused_at = None
+            if now > ev.end + timedelta(seconds=STOP_AFTER_S + self._paused_s):
                 self.window.stop_recording()
                 self.message.emit(f"Stopped recording “{ev.title}”: the meeting ended {STOP_AFTER_S // 60} "
-                                  "minutes ago.")
+                                  "minutes ago" + (", counting the pause." if self._paused_s else "."))
             return
         if self.window.recording_id() is not None or self._starting is not None:
             return  # the user is recording something: leave it
         for ev in self.upcoming(now):
             if ev.start <= now < min(ev.end, ev.start + timedelta(seconds=START_WINDOW_S)) and self.will_record(ev):
-                self._starting = ev
+                self._starting = (ev, True)
                 if self.window.start_recording(ev.title):
                     self._state["started"][key(ev)] = now.isoformat()
                     self._save()
@@ -144,22 +210,24 @@ class Meetings(QObject):
                 return
 
     def _started(self, rid: str):
-        ev, self._starting = self._starting, None
-        if ev is None:
+        starting, self._starting = self._starting, None
+        if starting is None:
             return
-        self.active = (rid, ev)
+        ev, auto = starting
+        self.active, self.auto_stop = (rid, ev), auto
+        self._paused_at, self._paused_s = None, 0.0
         rec = self.library.get(rid)
         if rec is not None:
             calendar.attach(rec, ev)
-        self.message.emit(f"Recording “{ev.title}”, from your calendar.")
+        self.message.emit(f"Recording “{ev.title}”" + (", from your calendar." if auto else "."))
         tray = getattr(self.window, "tray", None)
-        if tray is not None and not self.window.isVisible():
+        if auto and tray is not None and not self.window.isVisible():
             tray.showMessage("Echo", f"Recording “{ev.title}”, from your calendar. Stop it from the tray.")
         self.changed.emit()
 
     def _stopped(self, rid: str):
         was_ours = self.active is not None and self.active[0] == rid
-        self.active = None
+        self.active, self.auto_stop = None, False
         if not was_ours and calendar.enabled():
             run_task(lambda: self._attach(rid), on_done=lambda _r: self.changed.emit())
         else:
