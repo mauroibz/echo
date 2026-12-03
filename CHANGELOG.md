@@ -5,6 +5,8 @@ tag.
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-03
+
 ### Added
 
 - Studio: Pause and Resume on the Briefing while recording; a meeting recorded by itself that
