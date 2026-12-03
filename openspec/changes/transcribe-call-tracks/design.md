@@ -11,8 +11,14 @@ are one sound (`tracks_differ`) is still one source.
 
 The microphone is not cut by segmentation and its voices are not clustered (`label(alone=…)`):
 it has the user alone. On the real call, clustering the microphone's now clean sound split the
-user into two speakers. A second person beside the user would be labeled as the user, the same
-assumption of headphones and one person that calls already made.
+user into two speakers. For a call taken with others in the room at the microphone, the user asked
+for a way to turn this off. `settings.call_mic_alone` is on by default, and a recording's
+`meta.mic_alone` overrides it when set from the transcript's ⋯ menu ("Only me at the
+microphone", shown only for calls). When it is off, the microphone's passages are cut by
+segmentation and clustered like the computer audio's. The choice is part of a call's
+partial-results key, and the call's turns are kept per track. Changing it takes effect when the
+recording is transcribed again, as with Label speakers. `transcription.mic_alone` holds the
+rule outside the worker package, so the window never imports it.
 
 Merged passages overlap where both sides talk. The transcript is ordered by start; the view, its
 follow-along and the exports already take passages in that order and need no change.

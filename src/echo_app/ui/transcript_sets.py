@@ -58,6 +58,7 @@ class SetsMixin:
             self.editor.setAcceptDrops(False)  # dragging text could carry it into another part
             for a in (self.act_retx, self.act_retx_base, self.lang_menu.menuAction(), self.act_speakers):
                 a.setVisible(False)  # these act on one recording: select the part
+            self.act_mic_alone.setVisible(False)
         self.linked = linked
         self._set_parts = parts
         self.refresh()

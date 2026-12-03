@@ -133,6 +133,11 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         self.act_speakers.setCheckable(True)
         self.act_speakers.setToolTip("Show who speaks when (off for monologues)")
         self.act_speakers.toggled.connect(lambda on: self.set_speakers_off(not on))
+        self.act_mic_alone = menu.addAction("Only me at the microphone")
+        self.act_mic_alone.setCheckable(True)
+        self.act_mic_alone.setToolTip("A recorded call: you alone on your side, one speaker there. Off when "
+                                      "others in the room spoke into your microphone too")
+        self.act_mic_alone.toggled.connect(self.set_mic_alone)
         self.lang_menu.aboutToShow.connect(self._fill_languages)
         self.act_revert = menu.addAction(icon("revert"), "Revert to model output…", self.revert)
         self.more_btn.setMenu(menu)
@@ -459,6 +464,10 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         self.act_speakers.setChecked(not rec.meta.speakers_off)
         self.act_speakers.blockSignals(False)
         self.act_speakers.setEnabled(labeled or rec.meta.speakers_off)
+        self.act_mic_alone.setVisible(bool(rec.meta.tracks) and self.linked is None)
+        self.act_mic_alone.blockSignals(True)
+        self.act_mic_alone.setChecked(transcription.mic_alone(rec))
+        self.act_mic_alone.blockSignals(False)
         if labeled and not rec.meta.speakers_off and not rec.is_edited():
             n = len(rec.speaker_numbers())
             self.status.setText(self.status.text() + f" · {n} speakers")

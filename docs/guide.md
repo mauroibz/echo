@@ -61,6 +61,12 @@ shows it. Start the call, then Record.
   and left out. An exported file keeps the two channels.
 - What you say while muted in the call app is still on your microphone, so it is transcribed as
   yours.
+- Echo takes everything at your microphone to be you, one speaker. If others in the room join
+  calls at your microphone, turn off Settings → "In recorded calls, only I speak at my
+  microphone", or ⋯ → "Only me at the microphone" for one recording, and transcribe it again:
+  the voices on your side are then told apart like those on theirs. Recordings without the
+  computer audio (a phone or laptop in the middle of a meeting room, an imported file) are
+  always told apart this way.
 - A noise gate or other effect chosen for Echo's microphone in the sound settings (Easy Effects,
   for example) applies to the microphone only.
 - The choice is remembered; quick notes always record the microphone alone.
@@ -208,7 +214,7 @@ it knows now tell apart (a join you separated may come back).
 
 **You.** Answer "It's me" once (Echo asks your name, kept under Settings → Your name) and from
 then on Echo names you itself, wherever it recognizes your voice and on the microphone side of
-every recorded call. Other people are suggested for you to confirm ("sounds like Ana") until
+every recorded call where you speak alone. Other people are suggested for you to confirm ("sounds like Ana") until
 Echo knows their voice from two recordings you named; then, when a speaker clearly sounds like
 them, Echo names them itself. Right-click the name to change it. A name Echo gave never teaches
 the voice; only the names you give do.

@@ -453,8 +453,12 @@ microphone and one computer: on the 77-minute call, 34 passages of the computer 
 the user's speech; one was the user coming back (two words in order, the third garbled), and
 the others were replies and backchannels, some quieter than the echo.
 
-The microphone of a call is one speaker, the user, and is not clustered: its sound alone is clean
-enough that clustering split the user in two on the 77-minute call. The computer audio's voices
+The microphone of a call is one speaker, the user, and is not clustered or cut: its sound alone is
+clean enough that clustering split the user in two on the 77-minute call. That holds for one
+person at a headset; for a call taken with others in the room at the microphone, the setting
+`call_mic_alone` (and a recording's own `mic_alone` in `meta.json`, from the transcript's ⋯ menu)
+turns it off, and the microphone is then cut by segmentation and clustered like the computer
+audio. A recording from one source is always clustered. The computer audio's voices
 are clustered on their own, so a voice in the room and a voice in the call are never one
 speaker, however alike they sound, and the user is speaker 1. An echo inside a longer passage of
 the other side stays: passages are timed, words are not. Voiceprints come from each passage's own
