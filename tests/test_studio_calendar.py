@@ -260,6 +260,34 @@ def test_meetings_are_recorded_when_they_start(window, lib, feed, studio, monkey
     assert window.recording_id() is None  # not started again
 
 
+def test_a_paused_meeting_ends_later(window, lib, feed, studio, monkeypatch):
+    import echo_studio
+    from echo_studio import meetings
+
+    monkeypatch.setattr(meetings, "_state_path", lambda: lib.data_dir / "meetings-state.json")
+    now = datetime.now().astimezone().replace(microsecond=0)
+    feed.text = _now_feed(now - timedelta(minutes=1))
+    calendar.save_urls(feed.url)
+    _attach(window)
+    m = echo_studio._meetings
+    assert wait_until(lambda: window.recording_id() is not None and m.active is not None, 10)
+    rid, ev = m.active
+    assert m.auto_stop
+    pump(600)
+    window.recorder_panel.toggle_pause()  # the meeting has not begun: wait for it
+    assert wait_until(m.paused, 5)
+    m.tick(ev.start)
+    m.tick(ev.end + timedelta(minutes=30))
+    assert window.recording_id() == rid  # never stopped while paused
+    window.recorder_panel.toggle_pause()  # it began 20 minutes late
+    assert wait_until(lambda: not m.paused(), 5)
+    m.tick(ev.start + timedelta(minutes=20))
+    m.tick(ev.end + timedelta(minutes=25))
+    assert window.recording_id() == rid  # its end moved back by the 20 minutes paused
+    m.tick(ev.end + timedelta(minutes=31))
+    assert window.recording_id() is None
+
+
 def test_skip_and_manual_recordings(window, lib, feed, studio, monkeypatch):
     import echo_studio
     from echo_studio import meetings

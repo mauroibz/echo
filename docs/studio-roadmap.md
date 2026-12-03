@@ -347,3 +347,4 @@ that tells an agent how to read them.
 | v2d | `refine-studio-after-first-use` | done; archives with the other Studio changes |
 | v2e | `add-studio-tracker-handoff` | done; archives with the other Studio changes |
 | v2f | `refine-studio-record-and-actions` | done; archives with the other Studio changes |
+| v2g | `refine-studio-late-meetings` | done; archives with the other Studio changes |

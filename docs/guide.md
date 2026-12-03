@@ -425,15 +425,21 @@ People (Ctrl+3) and Action items (Ctrl+4). Record works from any page and record
 Recordings; while it records, the rail shows the time under it, and pressing it again stops.
 
 **Briefing.** At the top, the next meeting from your calendar: its time, title, invitation, who
-is invited, Join the call, and whether it will record by itself (Don't record / Record it); while
-recording, the time, your notes and who was invited. While a meeting is under way and not being
-recorded, **Record this meeting** records it, named after it. Below, at the left, the minutes of your last
+is invited, Join the call, and whether it will record by itself (Don't record / Record when it
+starts); while recording, the time, your notes, who was invited, Stop recording and **Pause**
+(Ctrl+Shift+R): paused, the clock turns amber and nothing is recorded until you press Resume.
+**Record it now** (Record this meeting once it is under way) records the next meeting straight
+away with its title, invitation and attendees, for when it begins earlier than the calendar says. Below, at the left, the minutes of your last
 meetings as cards: the gist, the first action items with their owners and dates, your notes, who
 was there, the tags and a star. Click a card to open it on its minutes, or its action items to
 open those. At the right, Coming up:
 the meetings of the next 7 days, by day, each with a switch for whether it is recorded when it
 starts. Meetings with a video link start switched on (when "Record the meetings…" is on in
 Settings → Calendar); one without, like an in-person meeting, starts off and can be switched on.
+Each meeting not recorded yet has a coral waveform button, Record now: for a meeting moved to
+another time without the invitation being updated, it records the meeting now with its title,
+invitation and attendees. Today's meetings whose time has passed without a recording stay in
+the list for that, marked "ended in the calendar".
 The Briefing only shows what your calendar and recordings say: no suggestions and no reminders.
 
 **People.** Studio's People lists everyone Echo knows, by name or email. A person's page shows
@@ -571,7 +577,10 @@ meetings (`--refresh` reads the calendar first, `--json` for scripts).
 **Recording the meetings.** With "Record the meetings that have a video link when they start"
 on (Settings → Calendar), a meeting with a Google Meet, Teams, Zoom or similar link starts
 recording by itself when it starts, titled after it, and stops 10 minutes after it ends unless
-you stop it first. A meeting is started once: stop it and it stays stopped. Switch a meeting off
+you stop it first. If the meeting begins late, press Pause on the Briefing until it does: the
+stop moves back by as long as it was paused, and a paused recording is never stopped. A meeting
+you record with Record now is never stopped by its calendar time and does not start again at it.
+A meeting is started once: stop it and it stays stopped. Switch a meeting off
 in Coming up (or press Don't record on the next one) and it is left alone; switch one without a
 link on and it records too. Echo has to be running, so turn on "Keep Echo running in the tray,
 and start it when you log in" in Settings → General. Recording people may need their consent;
