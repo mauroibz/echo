@@ -5,11 +5,16 @@ tag.
 
 ## Unreleased
 
+### Changed
+
+- Calls: each track is transcribed on its own and the two are merged by time, instead of
+  transcribing the mix and guessing the side from loudness. Talking over someone keeps both
+  people's words, a cough on your muted microphone never lands in theirs, and their side
+  repeating your words back (a speakerphone) is recognized by the words and left out. Calls
+  transcribed before keep their transcript until transcribed again.
+
 ### Fixed
 
-- Calls: a passage goes to the side that speaks in it, frame by frame against each track's usual
-  level, instead of the louder track over the whole passage; a word of yours inside someone
-  else's turn no longer takes their turn, nor their echo of you your reply.
 - The model repeating a whole phrase (often an attendee's name from the context sentence), or
   writing more words than the passage could hold, is caught and retried like a shorter loop.
 

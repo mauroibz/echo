@@ -236,22 +236,17 @@ def interruptions(activity: np.ndarray, start: float, min_turn: float = MIN_TURN
     return spans
 
 
-# ---- calls -----------------------------------------------------------------------------------------
-# A call has the user alone on the microphone and everyone else on the computer audio, and with
-# headphones each track hears only its side, so a change of side needs no model: it is where the
-# other track speaks. Frames of TURN_FRAME; a track speaks in a frame above TRACK_FLOOR (int16
-# RMS; a gate's silence and a quiet line are below), however loud the other one is: requiring it
-# to be twice as loud found 27 of 56 interruptions said over someone on the synthetic calls,
-# against 55 of 56 without (add-call-turns design.md). A run of the main side's speech shorter
-# than TURN_HOLD inside the other side's does not end it.
+# ---- calls ----------------------------------------------------------------------------------------
+# A call has the user on the microphone and everyone else on the computer audio, and each track is
+# transcribed on its own (worker/service.py), so which side said something is never guessed from
+# loudness. What is left here is noticing a call whose two tracks are one sound. A track speaks in
+# a frame of TURN_FRAME above TRACK_FLOOR (int16 RMS, below which is a gate's silence).
 TURN_FRAME = 0.05
 TRACK_FLOOR = 100.0
-TURN_HOLD = 0.2
-# In a call only turns of a second or more are cut out, on either track. On a real 20-minute
+# In a call only turns of a second or more are cut out of the computer audio. On a real 20-minute
 # call, cutting from 0.4 s made 276 passages of the 60 uncut ones, 115 of them under 1.5 s and 25
 # heard as "Gracias." (backchannels, breaths and the line's noise are turns too); from 1 s, 122
-# passages, 6 under 1.5 s, 1 "Gracias.". On the synthetic calls it catches fewer interruptions
-# under a second (add-call-turns design.md).
+# passages, 6 under 1.5 s, 1 "Gracias." (add-call-turns design.md).
 CALL_MIN_TURN = 1.0
 
 
@@ -282,69 +277,6 @@ def tracks_differ(stereo: np.ndarray, rate: int) -> bool:
     speech = on.any(axis=1)
     return float((ratio[speech] < SAME_LEVEL).mean()) < SAME_TRACKS
 
-
-def track_turns(stereo: np.ndarray, rate: int, start: float, end: float,
-                min_turn: float = MIN_TURN) -> list[tuple[float, float]]:
-    """Spans (seconds) of a call's passage from `start` to `end` where the side that is not the
-    passage's main one speaks for at least `min_turn`; `stereo` is (N, 2) at `rate`."""
-    on = _speaks(stereo[int(start * rate):int(end * rate)], rate)
-    if not len(on):
-        return []
-    main = int(on[:, 1].sum() > on[:, 0].sum())
-    mine, other = on[:, main], on[:, 1 - main]
-    runs: list[list[int]] = []  # [first frame, end frame, frames of the other side]
-    i, f = 0, len(on)
-    while i < f:
-        if not other[i]:
-            i += 1
-            continue
-        j = i
-        while j < f and other[j]:
-            j += 1
-        if runs and (i - runs[-1][1]) * TURN_FRAME < JOIN and mine[runs[-1][1]:i].sum() * TURN_FRAME < TURN_HOLD:
-            runs[-1][1] = j
-            runs[-1][2] += j - i
-        else:
-            runs.append([i, j, j - i])
-        i = j
-    return [(start + a * TURN_FRAME, start + b * TURN_FRAME) for a, b, frames in runs
-            if frames * TURN_FRAME >= min_turn]
-
-
-TURN_SHARE = 0.3  # an interrupting piece is the other side's when that side speaks in this much of it
-
-
-def interrupting_sides(stereo: np.ndarray, rate: int, spans: Sequence[tuple[float, float]], sides: Sequence[int],
-                       interrupting: Sequence[bool]) -> list[int]:
-    """Sides of a call's passages with the interruptions corrected: talking over someone, the
-    interrupter is often the quieter track, but a piece cut out of a passage where the other side
-    speaks is that side's (on the synthetic calls this took interruptions said over someone shown
-    as someone else, cut from the mix, from 32 of 56 to 46). The voice around a piece is the
-    passage before it (after it, at the start)."""
-    out = list(sides)
-    for i, (start, end) in enumerate(spans):
-        if not interrupting[i]:
-            continue
-        host = next((sides[j] for j in range(i - 1, -1, -1) if not interrupting[j]),
-                    next((sides[j] for j in range(i + 1, len(spans)) if not interrupting[j]), sides[i]))
-        on = _speaks(stereo[int(start * rate):int(end * rate)], rate)
-        if len(on) and on[:, 1 - host].mean() >= TURN_SHARE:
-            out[i] = 1 - host
-    return out
-
-
-def split_spans(spans: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Overlapping spans as adjacent ones, cut at every edge: a change between two people on the
-    computer audio inside the call's turn keeps its own piece."""
-    edges = sorted({x for s in spans for x in s})
-    out: list[tuple[float, float]] = []
-    for a, b in zip(edges, edges[1:]):
-        if any(s <= a and b <= e for s, e in spans):
-            out.append((a, b))
-    return out
-
-
-# ---- clustering ---------------------------------------------------------------------------------
 
 def cluster(embs: np.ndarray, threshold: float = THRESHOLD) -> list[int]:
     """Agglomerative clustering on cosine distance between cluster centroids.
@@ -401,6 +333,7 @@ def _clusters(passages, embs: dict[int, np.ndarray], idx: list[int], threshold: 
 def label(passages: Sequence[tuple[float, float]], embs: dict[int, np.ndarray],
           threshold: float = THRESHOLD, tracks: Sequence[int] | None = None,
           interrupting: Sequence[bool] | None = None, glimpses: dict[int, np.ndarray] | None = None,
+          alone: Sequence[int] = (),
           ) -> tuple[list[int | None], dict[int, list[float]]]:
     """Speaker numbers 1..N per passage (None when nobody could be told apart) and centroids.
 
@@ -411,7 +344,9 @@ def label(passages: Sequence[tuple[float, float]], embs: dict[int, np.ndarray],
     `tracks` gives, for a call recording, the track each passage is on (0 the microphone, 1 the
     computer audio). Voices are then clustered within each track, so a voice in the room and a
     voice in the call are never one speaker, the microphone's speakers are numbered first, and a
-    short passage takes its speaker from its own track.
+    short passage takes its speaker from its own track. Tracks listed in `alone` hold one voice
+    and are not clustered: a call's microphone has the user alone, and clustering its clean
+    sound split the user in two on a real 77-minute call.
 
     `interrupting` marks passages that segmentation cut out of another voice's speech: they are
     someone other than the voice around them, so one that clustered with that voice, or was
@@ -424,7 +359,8 @@ def label(passages: Sequence[tuple[float, float]], embs: dict[int, np.ndarray],
     side = list(tracks) if tracks is not None else [0] * len(passages)
     groups: list[list[int]] = []
     for t in sorted({side[i] for i in idx}):
-        groups += _clusters(passages, embs, [i for i in idx if side[i] == t], threshold)
+        mine = [i for i in idx if side[i] == t]
+        groups += [mine] if t in alone else _clusters(passages, embs, mine, threshold)
     if len(groups) < 2:
         return [None] * len(passages), {}
     of: dict[int, int] = {i: g for g, members in enumerate(groups) for i in members}
@@ -477,45 +413,6 @@ def label(passages: Sequence[tuple[float, float]], embs: dict[int, np.ndarray],
                 out[i] = others[0]
     centroids = {n: [round(float(x), 5) for x in c] for n, c in centroid.items()}
     return out, centroids
-
-
-def louder_track(stereo: np.ndarray, spans: Sequence[tuple[float, float]], rate: int = SAMPLE_RATE) -> list[int]:
-    """For each span of a call's (N, 2) samples, the side that holds it: 0 the microphone, 1 the
-    computer audio.
-
-    With headphones the microphone hears only the room and the computer audio only the call, so
-    the track that speaks says which side spoke. Frame by frame, the track louder against its own
-    usual speech level wins the frame, and the side that wins more frames holds the span. Two
-    things on a real 77-minute call made plain loudness over the span fail: the microphone's
-    speech sat about 10 dB above the computer audio's, so a second of the user inside ten seconds
-    of the call made the whole passage the microphone's; and while the user spoke, the call track
-    carried their voice back from the other side's speakerphone 15-20 dB down, enough to outlast
-    a short reply if only time speaking were counted. Judged by voiceprint (the microphone only
-    ever has the user), loudness put 26 of 343 passages on the wrong side, this 10, where every
-    one left was a clip of 1-2 s whose level said the user (a voiceprint of that little is weak).
-    """
-    n = max(1, int(TURN_FRAME * rate))
-    f = len(stereo) // n
-    if not f:
-        return [0] * len(spans)
-    rms = np.sqrt((stereo[:f * n].astype(np.float64).reshape(f, n, 2) ** 2).mean(axis=1))
-    on = rms > TRACK_FLOOR
-    level = np.log10(np.maximum(rms, 1.0))
-    usual = np.array([np.median(level[on[:, k], k]) if on[:, k].any() else 0.0 for k in (0, 1)])
-    rel = level - usual
-    mic_wins = on[:, 0] & (rel[:, 0] > rel[:, 1])
-    call_wins = on[:, 1] & ~(on[:, 0] & (rel[:, 0] > rel[:, 1]))
-    out = []
-    for start, end in spans:
-        a = min(f, int(start / TURN_FRAME))
-        b = min(f, max(a + 1, int(round(end / TURN_FRAME))))
-        mic, call = int(mic_wins[a:b].sum()), int(call_wins[a:b].sum())
-        if mic == call:  # nothing above the floor: the louder track, as before
-            part = rms[a:b]
-            out.append(0 if not len(part) or part[:, 0].mean() >= part[:, 1].mean() else 1)
-        else:
-            out.append(0 if mic > call else 1)
-    return out
 
 
 def _unit(v: np.ndarray) -> np.ndarray:

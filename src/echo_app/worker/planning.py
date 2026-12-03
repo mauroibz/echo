@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import difflib
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -26,6 +28,7 @@ class Passage:
     paragraph: bool = False  # starts a new paragraph
     gap_before: float = 0.0
     interrupting: bool = False  # cut out of another voice's speech (see cut)
+    track: int = 0  # in a call, the track it was heard on: 0 the microphone, 1 the computer audio
 
     @property
     def duration(self) -> float:
@@ -124,7 +127,7 @@ def cut(passages: Sequence[Passage], spans: Sequence[Sequence[float]],
             pieces[-1][1] = p.end
         for n, (s, e, interrupting) in enumerate(pieces):
             out.append(Passage(s, e, p.paragraph if n == 0 else False, p.gap_before if n == 0 else 0.0,
-                               interrupting))
+                               interrupting, p.track))
     return out
 
 
@@ -154,3 +157,49 @@ def join_text(segments: Sequence[dict], language: str = "es") -> str:
         else:
             paragraphs[-1].append(text)
     return "\n\n".join(sep.join(p) for p in paragraphs)
+
+
+# ---- calls ----------------------------------------------------------------------------------------
+# Each track of a call is transcribed on its own, so the other side's speakerphone sending the
+# user's voice back, or a microphone hearing the call without headphones, can put the same words
+# on both tracks. That echo is found by its words, which hold for any microphone and any computer:
+# its loudness depends on both. On a real 77-minute call, 34 passages of the computer audio
+# overlapped the user's speech; one repeated the user (two words back in order, the third
+# garbled), the rest were the other side's replies and backchannels, some quieter than the echo,
+# which a level cut would have dropped.
+ECHO_LAG = 1.0  # seconds an echo can come back late: a call's delay, measured up to 0.6 s
+ECHO_MIN_WORDS = 2  # words of three letters or more a passage needs before it can be an echo
+ECHO_RUN = 2  # an echo repeats the other track's words in runs of at least this many, in order
+ECHO_SHARE = 0.5  # and more than this share of its words are in such runs
+
+
+def _words(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKD", text.lower())
+    folded = "".join(c if c.isalnum() else " " for c in folded if not unicodedata.combining(c))
+    return folded.split()
+
+
+def echoes(segments: Sequence[dict]) -> list[int]:
+    """Indices of a call's passages that repeat the other track: more than ECHO_SHARE of their
+    words repeat, in runs of ECHO_RUN or more in the same order, what the other track says at the
+    same time (within ECHO_LAG). Of two passages that repeat each other the echo is the one with
+    fewer words (it loses some), or the later one. Segments carry `track`, `start`, `end` and
+    `text`. Shared words out of order are not an echo: on the real call a reply of the user's had
+    7 of its 9 longer words in a minute of the other side's speech, but only in runs of one or two
+    short words. Fewer than ECHO_MIN_WORDS words of three letters or more ("no, no", "sí, el
+    martes") are never judged."""
+    out = []
+    for i, s in enumerate(segments):
+        words = _words(s.get("text") or "")
+        if sum(len(w) >= 3 for w in words) < ECHO_MIN_WORDS:
+            continue
+        near = sorted((o for o in segments if o.get("track") != s.get("track") and o.get("text")
+                       and o["start"] < s["end"] + ECHO_LAG and o["end"] > s["start"] - ECHO_LAG),
+                      key=lambda o: o["start"])
+        other = [w for o in near for w in _words(o["text"])]
+        blocks = difflib.SequenceMatcher(None, words, other, autojunk=False).get_matching_blocks()
+        if sum(b.size for b in blocks if b.size >= ECHO_RUN) <= ECHO_SHARE * len(words):
+            continue
+        if len(words) < len(other) or (len(words) == len(other) and s["start"] > near[0]["start"]):
+            out.append(i)
+    return out

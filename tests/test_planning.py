@@ -99,3 +99,25 @@ def test_cut_snaps_to_quiet_and_keeps_no_slivers():
     # An interruption right at the start takes the sliver before it; one at the end the one after.
     cut = planning.cut(ps, [(0.1, 2.0), (19.0, 19.8)])
     assert [(p.start, p.end, p.interrupting) for p in cut] == [(0, 2.0, True), (2.0, 19.0, False), (19.0, 20, True)]
+
+
+def _said(track, start, end, text):
+    return {"track": track, "start": start, "end": end, "text": text}
+
+
+def test_an_echo_of_the_other_track_is_found_by_its_words():
+    segs = [_said(0, 10.0, 16.0, "Mandamos el presupuesto antes del viernes, si les parece."),
+            _said(1, 10.6, 12.0, "Mandamos el presupuesto ayer."),  # the user's voice coming back, garbled
+            _said(1, 16.5, 17.5, "Perfecto, perfecto."),  # a reply said over them
+            _said(0, 30.0, 32.0, "¿El martes a las diez?"),
+            _said(1, 31.0, 32.5, "Sí, el martes."),  # one long word in common is not an echo
+            # The same words out of order, inside someone's long turn, are a reply, not an echo.
+            _said(1, 40.0, 52.0, "El tema del cierre lo vemos en marzo con el equipo, todavía es pronto."),
+            _said(0, 44.0, 47.0, "¿Entonces el cierre queda para marzo? Claro, el cierre es en marzo.")]
+    assert planning.echoes(segs) == [1]
+
+
+def test_an_echo_is_the_later_of_two_equal_passages():
+    segs = [_said(1, 5.0, 7.0, "Mandame el informe mañana."), _said(0, 5.3, 7.3, "Mandame el informe mañana.")]
+    assert planning.echoes(segs) == [1]  # without headphones the microphone hears the call
+    assert planning.echoes([_said(0, 1, 2, "No, no."), _said(1, 1, 2, "No, no.")]) == []  # too few words

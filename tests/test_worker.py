@@ -99,6 +99,59 @@ def test_transcribes_with_times_paragraphs_and_provenance(lib, tmp_path):
         assert not rec.path(name).exists(), name
 
 
+def call(lib, tmp_path, mic, computer, seconds):
+    """A call recording: a tone on each track during its (start, end) spans."""
+    n = int(seconds * 16000)
+    t = np.arange(n) / 16000
+    st = np.zeros((n, 2), np.int16)
+    for track, spans in enumerate((mic, computer)):
+        for a, b in spans:
+            m = (t >= a) & (t < b)
+            st[m, track] = (np.sin(t[m] * 2 * np.pi * (200 + 90 * track)) * 8000).astype(np.int16)
+    path = tmp_path / "call.wav"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "s16le", "-ar", "16000", "-ac", "2", "-i", "pipe:0",
+                    str(path)], input=st.tobytes(), check=True)
+    rec = importer.import_file(lib, path).recording
+    rec.update(tracks=["mic", "computer"])
+    return rec
+
+
+def test_a_call_is_transcribed_track_by_track(lib, tmp_path):
+    # The call talks 1-13 s; the user says something over it at 5-8 s, then talks 40-45 s.
+    rec = call(lib, tmp_path, mic=[(5, 8), (40, 45)], computer=[(1, 13)], seconds=46)
+    rec.request_transcription()
+    eng = StubEngine()
+    Worker(lib, eng).process(rec)
+    segs = rec.transcript()["segments"]
+    assert [(round(s["start"]), round(s["end"]), s["track"]) for s in segs] == [(1, 13, 1), (5, 8, 0), (40, 45, 0)]
+    # The call's passage is heard whole, not cut where the user spoke over it, and each clip is
+    # its own track's: the mix would have been louder where both spoke.
+    assert sorted(n for batch in eng.calls for n in batch) == [3 * 16000, 5 * 16000, 12 * 16000]
+    assert [s["paragraph"] for s in segs] == [True, True, True]  # each change of side
+    assert eng.vad_calls == 2
+
+
+def test_a_call_resumes_with_its_tracks(lib, tmp_path):
+    rec = call(lib, tmp_path, mic=[(1, 4), (40, 43)], computer=[(10, 14), (50, 53)], seconds=54)
+    rec.request_transcription()
+
+    class Killed(BaseException):
+        pass
+
+    def die(n):
+        if n == 2:
+            raise Killed()
+
+    with pytest.raises(Killed):
+        Worker(lib, StubEngine(on_batch=die)).process(rec)
+    partial = json.loads(rec.path(PARTIAL).read_text())
+    assert partial["key"]["tracks"] == 2 and len(partial["regions"]) == 2 and len(partial["results"]) == 2
+    eng = StubEngine()
+    Worker(lib, eng).process(rec)
+    assert eng.vad_calls == 0 and len(eng.calls) == 1  # only the batch left
+    assert [s["track"] for s in rec.transcript()["segments"]] == [0, 1, 0, 1]
+
+
 def test_crop_respected_and_times_absolute(lib, tmp_path):
     rec = add(lib, tmp_path, "c", [(5, True), (2, False), (5, True), (2, False), (5, True)])
     rec.update(crop_start=6.0, crop_end=13.0)

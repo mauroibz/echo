@@ -54,8 +54,13 @@ shows it. Start the call, then Record.
 - Echo only listens, so the call app keeps its microphone and sound. If you switch outputs
   (headphones in, headphones out), the recording follows the default output.
 - The recording is one FLAC file with two channels, your microphone on the first and the call
-  on the second. Echo plays and transcribes them together, and speaker labels never mix you up
-  with someone in the call (you are speaker 1). An exported file keeps the two channels.
+  on the second. Echo plays them together but transcribes each on its own, so what you say over
+  someone keeps both their words and yours, a cough while you are muted in the call never lands
+  in their words, and speaker labels never mix you up with someone in the call (you are speaker
+  1). Their side repeating your words back faintly (a speakerphone) is recognized by the words
+  and left out. An exported file keeps the two channels.
+- What you say while muted in the call app is still on your microphone, so it is transcribed as
+  yours.
 - A noise gate or other effect chosen for Echo's microphone in the sound settings (Easy Effects,
   for example) applies to the microphone only.
 - The choice is remembered; quick notes always record the microphone alone.
@@ -181,7 +186,8 @@ turns it off for a recording.
 
 **Interruptions.** Someone cutting into another person's long paragraph ("¿y cuánto sale?")
 becomes a paragraph of its own with their name. Echo catches most interruptions of a second or
-more; in a recorded call it uses the two tracks to tell your side from theirs.
+more; in a recorded call each side is transcribed from its own track, so your side and theirs
+never mix.
 
 **Naming.** A bar over the transcript asks about one unnamed speaker at a time, whoever speaks
 most first: ▶ plays a few seconds of them (the playhead and the text go there), then type a name

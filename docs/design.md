@@ -424,29 +424,41 @@ channel, stayed one speaker at 0.35. Larger embedding models (WeSpeaker ResNet29
 no better there. Segmentation and embeddings together run at about 78× real time on a 6-core
 CPU. Details in `openspec/changes/add-speaker-turns/design.md`.
 
-In a call the cuts come from the tracks instead (`speakers.track_turns`): with headphones each
-track hears one side, so where the track other than a passage's main one has sound (RMS above
-100 in 50 ms frames) for a second or more is a change of side, and the segmentation model runs
-on the computer audio alone for changes between the people on the call; the two sets of spans
-are cut at each other's edges. A piece cut out where the other track speaks takes that track,
-even if the voice it interrupted was louder. Only turns of a second or more are cut in a call:
-on a real 20-minute call, 0.4 s made 276 passages of 60, 115 under 1.5 s and 25 heard as
-"Gracias." (backchannels, breaths and line noise are turns too), against 122, 6 and 1 from 1 s.
-On synthetic calls with the user behind a gate, the track cuts showed interruptions across sides
-labeled right 58 times of 103 (segmentation on the mix: 54) at 1 s, and 88 at 0.4 s. A call
-whose two tracks are one sound (at the same level in 30% of the speech frames) is labeled as
-from one microphone. Details in `openspec/changes/add-call-turns/design.md`.
+A recorded call is transcribed track by track (`Worker._passages`): speech is detected on the
+microphone and on the computer audio separately, each track is planned into passages from its own
+audio, and the passages are merged in order of time, each keeping its track. The speech model
+hears a passage from its own track, never the mix, so a cough on the user's microphone while
+they are muted in the call stays out of the other side's words, and two people talking at once
+both keep their words (their passages overlap in time). The side of a passage is the track it
+came from, a fact rather than a guess: before this, the mix was transcribed and each passage
+given to a side by comparing the tracks' loudness, which on a real 77-minute call put 26 of 343
+passages on the wrong side (10 after measuring each track against its own usual level), and a
+remark said over someone took their words with it. Only the computer audio is cut for
+interruptions, by the segmentation model on that track alone and from a second: on a real
+20-minute call, 0.4 s made 276 passages of 60, 115 under 1.5 s and 25 heard as "Gracias."
+(backchannels, breaths and line noise are turns too), against 122, 6 and 1 from 1 s. The
+microphone has the user alone and is not cut. A change of side always starts a paragraph. A call
+whose two tracks are one sound (at the same level in 30% of the speech frames) is transcribed and
+labeled as from one microphone. Details in `openspec/changes/transcribe-call-tracks/design.md`.
 
-A recorded call has its sides on separate channels, so each passage first goes to a track, and
-voices are clustered within each track. Frame by frame (50 ms, from the two channels decoded at
-4 kHz, which is enough for loudness and keeps an hour at 57 MB instead of 230 MB at 16 kHz), the
-track louder against its own usual speech level wins, and the passage goes to the side that wins
-more frames. Plain loudness over the passage put 26 of 343 passages of a real call on the wrong
-side: the microphone sat about 10 dB hotter, so a word of the user's inside ten seconds of the
-call took the whole passage, and the other side's speakerphone carried the user's voice back
-faintly while they spoke. A voice in the room and a voice in the call are never one speaker, however
-alike they sound, and the microphone's speakers are numbered first, so the user is speaker 1.
-This assumes headphones: with speakers the microphone also hears the call.
+The other side's speakerphone can send the user's voice back into the computer audio, and
+without headphones the microphone hears the call, so one thing can be said on both tracks. Such
+an echo is found by its words (`planning.echoes`): a passage with at least two words of three
+letters or more, more than half of whose words repeat the other track's within a second of it, in
+runs of two or more in the same order, repeats that track (words shared out of order are not
+enough: a reply of the user's had 7 of its 9 longer words in a minute of the other side's speech,
+in runs of one); of the two, the one with fewer words (an echo loses some) or the later one is dropped,
+kept in the transcript as `dropped`. Loudness could not do it without a level tuned to one
+microphone and one computer: on the 77-minute call, 34 passages of the computer audio overlapped
+the user's speech; one was the user coming back (two words in order, the third garbled), and
+the others were replies and backchannels, some quieter than the echo.
+
+The microphone of a call is one speaker, the user, and is not clustered: its sound alone is clean
+enough that clustering split the user in two on the 77-minute call. The computer audio's voices
+are clustered on their own, so a voice in the room and a voice in the call are never one
+speaker, however alike they sound, and the user is speaker 1. An echo inside a longer passage of
+the other side stays: passages are timed, words are not. Voiceprints come from each passage's own
+track.
 
 Naming happens in a bar over the transcript, one unnamed speaker at a time, most speech first,
 with 6 s of their longest passage to hear; asking per speaker is what makes a sample possible,
