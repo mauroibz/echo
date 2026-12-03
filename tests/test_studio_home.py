@@ -106,8 +106,8 @@ def test_home_shows_the_next_meeting(swindow, lib, feed, monkeypatch):
     buttons["Don't record"].click()
     assert wait_until(lambda: "Not recording this one" in _texts(home))
     assert echo_studio._meetings.is_skipped(echo_studio._meetings.next_event())
-    assert "Record now" not in [b.text() for b in home.findChildren(QPushButton)]  # the rail's Record does that
-    {b.text(): b for b in home.findChildren(QPushButton)}["Record it"].click()
+    assert "Record it now" in [b.text() for b in home.findChildren(QPushButton)]  # it may begin early
+    {b.text(): b for b in home.findChildren(QPushButton)}["Record when it starts"].click()
     assert wait_until(lambda: any(t.startswith("●  Records by itself") for t in _texts(home)))
     # Coming up: the same meeting with its switch, and one without a link, off until turned on.
     from echo_studio.widgets import Toggle
@@ -169,6 +169,77 @@ def test_home_while_recording(swindow, lib, feed):
     assert wait_until(lambda: swindow.recording_id() is None)
     assert lib.get(rid).meta.notes == "Precios: confirmar el plan anual"  # the notes were kept
     assert wait_until(lambda: not home.hero.live, 5)
+
+
+def test_record_a_meeting_now_and_pause_it(swindow, lib, feed):
+    import echo_studio
+    from echo_app import recorder
+
+    now = datetime.now().astimezone().replace(microsecond=0)
+    feed.text = _now_feed(now + timedelta(minutes=40))  # the calendar says 40 minutes from now...
+    calendar.save_urls(feed.url)
+    _attach(swindow)
+    home = swindow.pages.currentWidget()
+    m = echo_studio._meetings
+    assert wait_until(lambda: "Roadmap review" in _texts(home), 5)
+    {b.text(): b for b in home.findChildren(QPushButton)}["Record it now"].click()  # ...it is now
+    assert wait_until(lambda: swindow.recording_id() is not None, 5)
+    rid = swindow.recording_id()
+    assert wait_until(lambda: m.active is not None)
+    rec = lib.get(rid)
+    assert rec.meta.title == "Roadmap review" and calendar.event_of(rec).uid == "now1"  # the meeting's metadata
+    assert "Carla Méndez" in rec.meta.context_line
+    ev = m.next_event()
+    assert m.was_started(ev) and not m.will_record(ev)  # not started again at the calendar's time
+    m.tick(ev.end + timedelta(minutes=30))
+    assert swindow.recording_id() == rid  # the user started it: the calendar's end does not stop it
+    assert wait_until(lambda: any(t.startswith("RECORDING · SINCE") for t in _texts(home)), 5)
+    # Pause on the Briefing, as in the sidebar.
+    pause = next(b for b in home.findChildren(QPushButton) if b.text() == "Pause")
+    pause.click()
+    sess = swindow.recorder_panel.session
+    assert wait_until(lambda: sess.status().get("state") == recorder.S_PAUSED, 5)
+    assert wait_until(lambda: home.pause.text() == "Resume" and home.state.text().startswith("PAUSED"), 5)
+    home.pause.click()
+    assert wait_until(lambda: sess.status().get("state") == recorder.S_RECORDING, 5)
+    assert wait_until(lambda: home.pause.text() == "Pause" and home.state.text().startswith("RECORDING"), 5)
+    swindow.stop_recording()
+    assert wait_until(lambda: swindow.recording_id() is None, 10)
+    assert wait_until(lambda: "Recorded" in _texts(home.coming), 5)
+
+
+def test_record_now_a_meeting_whose_slot_passed(swindow, lib, feed):
+    import echo_studio
+    from echo_studio import config
+    from echo_studio.widgets import Toggle
+
+    cfg = config.load()
+    cfg.auto_record = False  # nothing starts by itself whatever the clock says
+    config.save(cfg)
+    today = datetime.now().astimezone().replace(hour=3, minute=0, second=0, microsecond=0)
+    feed.text = _now_feed(today)  # 03:00-03:45 in the calendar; held later
+    calendar.save_urls(feed.url)
+    _attach(swindow)
+    m = echo_studio._meetings
+    later = today.replace(hour=5)
+    assert wait_until(lambda: [e.title for e in m.recordable(later)] == ["Roadmap review"], 5)
+    home = swindow.pages.currentWidget()
+    home.coming.fill(later)
+    texts = _texts(home.coming)
+    assert "TODAY" in texts and any("ended at 03:45 in the calendar" in t for t in texts)
+    assert not home.coming.findChildren(Toggle)  # it cannot record by itself any more
+    from PySide6.QtWidgets import QToolButton
+
+    [now_btn] = [b for b in home.coming.findChildren(QToolButton) if b.objectName() == "recordNow"]
+    assert now_btn.accessibleName() == "Record “Roadmap review” now"
+    now_btn.click()
+    assert wait_until(lambda: swindow.recording_id() is not None, 5)
+    rid = swindow.recording_id()
+    assert wait_until(lambda: calendar.event_of(lib.get(rid)) is not None, 5)
+    assert lib.get(rid).meta.title == "Roadmap review"
+    swindow.stop_recording()
+    assert wait_until(lambda: swindow.recording_id() is None, 10)
+    assert m.recordable(later) == []  # recorded: not offered again
 
 
 def test_people_by_email(swindow, lib, server):
