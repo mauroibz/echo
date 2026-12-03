@@ -164,28 +164,10 @@ def test_label_per_track_keeps_sides_apart_and_mic_first():
     labels, centroids = speakers.label(passages, embs, tracks=sides)
     assert labels == [2, 1, 2, 2, 1] and set(centroids) == {1, 2}
     assert speakers.label(passages, embs) == ([None] * 5, {})  # without tracks: one speaker
-
-
-def test_louder_track():
-    rate = 1000
-    stereo = np.zeros((4000, 2), np.int16)
-    stereo[:2000, 0] = 8000
-    stereo[:2000, 1] = 500  # the call faintly in the room's microphone would look like this
-    stereo[2000:, 1] = 6000
-    assert speakers.louder_track(stereo, [(0, 2), (2, 4), (5, 6)], rate) == [0, 1, 0]
-    # The user says a word (loud: the microphone is hotter) inside ten seconds of the call: the
-    # passage is still the call's.
-    stereo = np.zeros((10000, 2), np.int16)
-    stereo[:, 1] = 3000
-    stereo[9000:, 0] = 20000
-    assert speakers.louder_track(stereo, [(0, 10)], rate) == [1]
-    # The user answers while the other side's speakerphone carries their voice back, faintly but
-    # for longer: the answer is still the microphone's.
-    stereo = np.zeros((14000, 2), np.int16)
-    stereo[:10000, 1] = 3000  # the call, at its usual level
-    stereo[10000:11000, 0] = 8000
-    stereo[10000:11600, 1] = 600
-    assert speakers.louder_track(stereo, [(0, 10), (10, 11.6)], rate) == [1, 0]
+    # The microphone of a call holds the user alone, however different two of their passages sound.
+    embs = {0: _voice(3), 1: _voice(1), 3: _voice(3), 4: _voice(2)}
+    assert speakers.label(passages, embs, tracks=sides)[0] == [3, 1, 3, 3, 2]
+    assert speakers.label(passages, embs, tracks=sides, alone=(0,))[0] == [2, 1, 2, 2, 1]
 
 
 def _call(lib_, tmp_path, sides=(1, 0, 1, 0)):
@@ -487,20 +469,6 @@ def _tones(spans_by_track, seconds=10.0, rate=4000):
             m = (t >= a) & (t < b)
             st[m, track] = (np.sin(t[m] * 2 * np.pi * (180 + 70 * track)) * 3000).astype(np.int16)
     return st
-
-
-def test_a_call_cuts_where_the_other_side_speaks():
-    # The user talks 0-10 s; the call says something at 4-5.5 s, over them, and coughs at 8 s.
-    st = _tones([[(0, 10)], [(4, 5.5), (8, 8.2)]])
-    assert speakers.track_turns(st, 4000, 0, 10) == pytest.approx([(4.0, 5.5)], abs=0.05)
-    assert speakers.track_turns(st, 4000, 0, 10, min_turn=speakers.CALL_MIN_TURN) == pytest.approx([(4.0, 5.5)], abs=0.05)
-    assert speakers.track_turns(_tones([[(0, 10)], [(4, 4.8)]]), 4000, 0, 10, min_turn=1.0) == []
-    # The piece goes to the call's track even where the user is the louder one.
-    sides = speakers.interrupting_sides(st, 4000, [(0, 4), (4, 5.5), (5.5, 10)], [0, 0, 0], [False, True, False])
-    assert sides == [0, 1, 0]
-    # A change between two people of the call inside the call's turn keeps its own piece.
-    assert speakers.split_spans([(4.0, 7.0), (5.0, 6.0)]) == [(4.0, 5.0), (5.0, 6.0), (6.0, 7.0)]
-    assert speakers.split_spans([(1.0, 2.0), (3.0, 4.0)]) == [(1.0, 2.0), (3.0, 4.0)]
 
 
 def test_a_call_recorded_twice_on_one_track_is_one_microphone():

@@ -119,6 +119,11 @@ def decode_track(rec: Recording, track: int) -> np.ndarray:
     return np.frombuffer(r.stdout, dtype=np.int16)
 
 
+def _clip(sources: list[np.ndarray], p) -> np.ndarray:
+    """A passage's audio, from its own track in a call."""
+    return sources[p.track][int(p.start * SAMPLE_RATE):int(p.end * SAMPLE_RATE)]
+
+
 def _speaker_tracks(labels, sides, spans) -> dict[str, int]:
     """Each speaker's track in a call (0 the microphone, 1 the computer audio): where most of their speech is."""
     secs: dict[int, list[float]] = {}
@@ -288,36 +293,42 @@ class Worker:
 
     def _transcribe(self, rec: Recording, requested_at, adapter: bool, context: str | None, started: float,
                     language: str = "es") -> None:
-        audio, offset = decode(rec)
-        total_s = len(audio) / SAMPLE_RATE
+        # A call is transcribed track by track: each side's words come from its own audio, so a
+        # cough on a muted microphone or a reply said over someone never mixes into the other side,
+        # and both are kept when two people talk at once. A call whose tracks are one sound, and
+        # any other recording, is one source.
+        call = self._call_tracks(rec) is not None
+        if call:
+            sources = [decode_track(rec, 0), decode_track(rec, 1)]
+            offset = float(rec.effective_span()[0] or 0.0)
+        else:
+            audio, offset = decode(rec)
+            sources = [audio]
+        total_s = len(sources[0]) / SAMPLE_RATE
         info = self.engine.model_info(adapter, language)
         key = {"audio": rec.meta.sha256, "crop": [rec.meta.crop_start, rec.meta.crop_end],
                "model": info.get("base"), "adapter": info.get("adapter"), "context": context,
                "style": info.get("style_context"), "language": language}
+        if call:
+            key["tracks"] = 2  # regions, turns and results are per track; a partial from before is not
         partial = self._load_partial(rec, key)
         if partial.get("regions") is None:
             last = [0.0]
+            regions = []
+            for k, src in enumerate(sources):
+                def vad_progress(frac: float, k=k):
+                    now = time.monotonic()
+                    if now - last[0] > 1.0:
+                        last[0] = now
+                        self._check(rec, requested_at)
+                        self._progress(rec, "detecting", (k + frac) / len(sources), 1.0, None, started)
 
-            def vad_progress(frac: float):
-                now = time.monotonic()
-                if now - last[0] > 1.0:
-                    last[0] = now
-                    self._check(rec, requested_at)
-                    self._progress(rec, "detecting", frac, 1.0, None, started)
-
-            self._progress(rec, "detecting", 0, 1, None, started)
-            partial["regions"] = self.engine.speech_regions(audio, vad_progress)
+                self._progress(rec, "detecting", k / len(sources), 1, None, started)
+                regions.append(self.engine.speech_regions(src, vad_progress))
+            partial["regions"] = regions if call else regions[0]
             partial["results"] = {}
             atomic_write_json(rec.path(PARTIAL), partial)
-        quietest = quietest_fn(audio)
-        passages = planning.plan(partial["regions"], quietest)
-        if "turns" not in partial:
-            # A job resumed from before interruptions were found was planned without cuts; its
-            # results are numbered by those passages, so it stays that way.
-            partial["turns"] = [] if partial.get("results") else \
-                self._turns(rec, requested_at, passages, audio, started)
-            atomic_write_json(rec.path(PARTIAL), partial)
-        passages = planning.cut(passages, partial["turns"], quietest)
+        passages = self._passages(rec, requested_at, partial, sources, started)
         results: dict[str, dict | str] = partial.setdefault("results", {})
         todo = [i for i in range(len(passages)) if str(i) not in results]
         # Longest first keeps batches uniform in length.
@@ -330,7 +341,7 @@ class Worker:
         while pos < len(todo):
             self._check(rec, requested_at)
             batch = todo[pos:pos + max(1, self.engine.batch_size)]
-            clips = [audio[int(passages[i].start * SAMPLE_RATE):int(passages[i].end * SAMPLE_RATE)] for i in batch]
+            clips = [_clip(sources, passages[i]) for i in batch]
             if hasattr(self.engine, "transcribe_flagged"):
                 out = self.engine.transcribe_flagged(clips, adapter=adapter, context=context, language=language)
             else:
@@ -357,9 +368,17 @@ class Worker:
                 seg["dropped"], seg["text"] = seg["text"], ""  # kept for the record, not shown
             if r.get("logprob") is not None:
                 seg["logprob"] = r["logprob"]
+            if call:
+                seg["track"] = p.track
             segments.append(seg)
+        if call:
+            echoes = planning.echoes(segments)
+            for i in echoes:
+                segments[i]["dropped"], segments[i]["text"] = segments[i]["text"], ""
+            if echoes:
+                log.info("%s: %d passages repeated the other track and were dropped", rec.id, len(echoes))
         mark_low(segments)
-        who, prints = self._speakers(rec, requested_at, passages, audio, segments, started) or (None, None)
+        who, prints = self._speakers(rec, requested_at, passages, sources, segments, started) or (None, None)
         transcript = {
             "version": 2, "language": language,
             "created": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -441,10 +460,40 @@ class Worker:
             cached = self._stereo = (rec.id, stereo)
         return cached[1]
 
-    def _turns(self, rec: Recording, requested_at, passages, audio, started) -> list[list[float]]:
+    def _passages(self, rec: Recording, requested_at, partial: dict, sources: list[np.ndarray],
+                  started: float) -> list[planning.Passage]:
+        """The passages to transcribe, cut where someone interrupts. A call's come from both tracks
+        in order of time, each marked with its track; only the computer audio is cut, since the
+        microphone has the user alone."""
+        call = len(sources) > 1
+        regions = partial["regions"] if call else [partial["regions"]]
+        planned = []
+        for k, (src, found) in enumerate(zip(sources, regions)):
+            ps = planning.plan(found, quietest_fn(src))
+            for p in ps:
+                p.track = k
+            planned.append(ps)
+        cut = len(sources) - 1  # the computer audio of a call, or the one source
+        if "turns" not in partial:
+            # A job resumed from before interruptions were found was planned without cuts; its
+            # results are numbered by those passages, so it stays that way.
+            partial["turns"] = [] if partial.get("results") else \
+                self._turns(rec, requested_at, planned[cut], sources[cut], started, call)
+            atomic_write_json(rec.path(PARTIAL), partial)
+        planned[cut] = planning.cut(planned[cut], partial["turns"], quietest_fn(sources[cut]))
+        if not call:
+            return planned[0]
+        passages = sorted(planned[0] + planned[1], key=lambda p: (p.start, p.track))
+        for prev, p in zip(passages, passages[1:]):
+            if p.track != prev.track:
+                p.paragraph = True  # the other side speaks: a paragraph even without speaker labels
+        return passages
+
+    def _turns(self, rec: Recording, requested_at, passages, audio, started, call: bool) -> list[list[float]]:
         """Spans where someone interrupts a passage's main voice, found before recognition so
         that each becomes a passage of its own (speakers.interruptions). None without both
-        speaker models or for recordings marked as monologues."""
+        speaker models or for recordings marked as monologues. In a call `audio` is the computer
+        audio alone, where everyone but the user is, and only turns of CALL_MIN_TURN count."""
         if not self._labels_speakers(rec):
             return []
         from . import speakers
@@ -453,22 +502,12 @@ class Worker:
             return []
         seg = getattr(self, "_segmenter", None) or speakers.Segmenter()
         self._segmenter = seg
-        # A call: the change of side is where the other track speaks, and segmentation listens to
-        # the computer audio alone, where everyone but the user is. On the mix it found pauses
-        # full of "people" (pieces the model heard as "Gracias.") and missed half of what was
-        # said over someone.
-        stereo = self._call_tracks(rec)
-        source = decode_track(rec, 1) if stereo is not None else audio
+        least = speakers.CALL_MIN_TURN if call else speakers.MIN_TURN
         spans: list[list[float]] = []
         last = 0.0
         for i, p in enumerate(passages):
-            clip = source[int(p.start * SAMPLE_RATE):int(p.end * SAMPLE_RATE)]
-            least = speakers.MIN_TURN if stereo is None else speakers.CALL_MIN_TURN
-            found = speakers.interruptions(speakers.local_activity(seg.window, clip), p.start, least)
-            if stereo is not None:
-                sides = speakers.track_turns(stereo, TRACKS_RATE, p.start, p.end, least)
-                found = speakers.split_spans(sides + found)
-            for s, e in found:
+            clip = audio[int(p.start * SAMPLE_RATE):int(p.end * SAMPLE_RATE)]
+            for s, e in speakers.interruptions(speakers.local_activity(seg.window, clip), p.start, least):
                 spans.append([round(s, 3), round(e, 3)])
             if time.monotonic() - last > 1.0:
                 last = time.monotonic()
@@ -477,7 +516,7 @@ class Worker:
         log.info("%s: %d interruptions cut out of %d passages", rec.id, len(spans), len(passages))
         return spans
 
-    def _speakers(self, rec: Recording, requested_at, passages, audio, segments,
+    def _speakers(self, rec: Recording, requested_at, passages, sources, segments,
                   started) -> tuple[dict, dict] | None:
         """Label passages by speaker (a separate stage after recognition, on the processor).
 
@@ -503,23 +542,18 @@ class Worker:
             if not segments[i].get("text"):
                 pass
             elif p.duration >= speakers.MIN_SECONDS:
-                embs[i] = emb.embed(audio[int(p.start * SAMPLE_RATE):int(p.end * SAMPLE_RATE)])
+                embs[i] = emb.embed(_clip(sources, p))
             elif p.interrupting and p.duration >= speakers.MIN_GLIMPSE:
-                glimpses[i] = emb.embed(audio[int(p.start * SAMPLE_RATE):int(p.end * SAMPLE_RATE)])
+                glimpses[i] = emb.embed(_clip(sources, p))
             if time.monotonic() - last > 1.0:
                 last = time.monotonic()
                 self._check(rec, requested_at)
                 self._progress(rec, "speakers", i, len(passages), None, started)
         spans = [(p.start, p.end) for p in passages]
         interrupting = [p.interrupting for p in passages] if any(p.interrupting for p in passages) else None
-        sides = None
-        stereo = self._call_tracks(rec)
-        if stereo is not None:
-            sides = speakers.louder_track(stereo, spans, TRACKS_RATE)
-            if interrupting:
-                sides = speakers.interrupting_sides(stereo, TRACKS_RATE, spans, sides, interrupting)
+        sides = [p.track for p in passages] if len(sources) > 1 else None
         labels, centroids = speakers.label(spans, embs, tracks=sides, interrupting=interrupting,
-                                           glimpses=glimpses)
+                                           glimpses=glimpses, alone=(0,) if sides else ())
         tracks = _speaker_tracks(labels, sides, spans) if sides is not None else None
         if not centroids:
             return None
