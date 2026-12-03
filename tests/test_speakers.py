@@ -173,6 +173,19 @@ def test_louder_track():
     stereo[:2000, 1] = 500  # the call faintly in the room's microphone would look like this
     stereo[2000:, 1] = 6000
     assert speakers.louder_track(stereo, [(0, 2), (2, 4), (5, 6)], rate) == [0, 1, 0]
+    # The user says a word (loud: the microphone is hotter) inside ten seconds of the call: the
+    # passage is still the call's.
+    stereo = np.zeros((10000, 2), np.int16)
+    stereo[:, 1] = 3000
+    stereo[9000:, 0] = 20000
+    assert speakers.louder_track(stereo, [(0, 10)], rate) == [1]
+    # The user answers while the other side's speakerphone carries their voice back, faintly but
+    # for longer: the answer is still the microphone's.
+    stereo = np.zeros((14000, 2), np.int16)
+    stereo[:10000, 1] = 3000  # the call, at its usual level
+    stereo[10000:11000, 0] = 8000
+    stereo[10000:11600, 1] = 600
+    assert speakers.louder_track(stereo, [(0, 10), (10, 11.6)], rate) == [1, 0]
 
 
 def _call(lib_, tmp_path, sides=(1, 0, 1, 0)):
