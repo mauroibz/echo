@@ -245,8 +245,13 @@ puede", -1.17) that had enough words to pass the first check, and the retry reco
 sentence. The more confident text is kept, unless it is a loop: the same one to three words six
 or more times running. A meeting on 2026-10-28 had one word and a period forty times where
 another run wrote the sentence, and an unsure passage whose retry, "Y, y, y, y, …", won for being more
-confident and no shorter. A loop is retried like a short passage, a retry that loops is never
-kept, and one that stays is cut down to two repetitions and flagged `loop`.
+confident and no shorter. A phrase of four to eight words four or more times running is a loop
+too, and so is more than 8 words a second (fast Spanish is about 4): on a call of 2026-12-03 a
+2.6 s turn on a speakerphone came back as a six-word phrase ending in an attendee's name nine
+times. Over the 11,185 passages of the user's library these two rules caught 31 more, all of
+them loops, many of them the context sentence's names or the style sentence itself. A loop is
+retried like a short passage, a retry that loops is never kept, and one that stays is cut down
+to two repetitions and flagged `loop`.
 
 Each passage in `transcript.json` (version 2) carries `flags` and its `logprob`: `retried`
 (the kept text came from a retry), `short` (still short after the retries), `loop` (see above)
@@ -432,10 +437,14 @@ labeled right 58 times of 103 (segmentation on the mix: 54) at 1 s, and 88 at 0.
 whose two tracks are one sound (at the same level in 30% of the speech frames) is labeled as
 from one microphone. Details in `openspec/changes/add-call-turns/design.md`.
 
-A recorded call has its sides on separate channels, so each passage first goes to the track
-that is louder over it (RMS, from the two channels decoded at 4 kHz, which is enough for
-loudness and keeps an hour at 57 MB instead of 230 MB at 16 kHz), and voices are clustered
-within each track. A voice in the room and a voice in the call are never one speaker, however
+A recorded call has its sides on separate channels, so each passage first goes to a track, and
+voices are clustered within each track. Frame by frame (50 ms, from the two channels decoded at
+4 kHz, which is enough for loudness and keeps an hour at 57 MB instead of 230 MB at 16 kHz), the
+track louder against its own usual speech level wins, and the passage goes to the side that wins
+more frames. Plain loudness over the passage put 26 of 343 passages of a real call on the wrong
+side: the microphone sat about 10 dB hotter, so a word of the user's inside ten seconds of the
+call took the whole passage, and the other side's speakerphone carried the user's voice back
+faintly while they spoke. A voice in the room and a voice in the call are never one speaker, however
 alike they sound, and the microphone's speakers are numbered first, so the user is speaker 1.
 This assumes headphones: with speakers the microphone also hears the call.
 

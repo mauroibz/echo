@@ -480,20 +480,41 @@ def label(passages: Sequence[tuple[float, float]], embs: dict[int, np.ndarray],
 
 
 def louder_track(stereo: np.ndarray, spans: Sequence[tuple[float, float]], rate: int = SAMPLE_RATE) -> list[int]:
-    """For each span of a call's (N, 2) samples, 0 if the microphone is louder over it, else 1.
+    """For each span of a call's (N, 2) samples, the side that holds it: 0 the microphone, 1 the
+    computer audio.
 
     With headphones the microphone hears only the room and the computer audio only the call, so
-    the louder track says which side spoke; where both talk at once the passage goes to the
-    louder of the two.
+    the track that speaks says which side spoke. Frame by frame, the track louder against its own
+    usual speech level wins the frame, and the side that wins more frames holds the span. Two
+    things on a real 77-minute call made plain loudness over the span fail: the microphone's
+    speech sat about 10 dB above the computer audio's, so a second of the user inside ten seconds
+    of the call made the whole passage the microphone's; and while the user spoke, the call track
+    carried their voice back from the other side's speakerphone 15-20 dB down, enough to outlast
+    a short reply if only time speaking were counted. Judged by voiceprint (the microphone only
+    ever has the user), loudness put 26 of 343 passages on the wrong side, this 10, where every
+    one left was a clip of 1-2 s whose level said the user (a voiceprint of that little is weak).
     """
+    n = max(1, int(TURN_FRAME * rate))
+    f = len(stereo) // n
+    if not f:
+        return [0] * len(spans)
+    rms = np.sqrt((stereo[:f * n].astype(np.float64).reshape(f, n, 2) ** 2).mean(axis=1))
+    on = rms > TRACK_FLOOR
+    level = np.log10(np.maximum(rms, 1.0))
+    usual = np.array([np.median(level[on[:, k], k]) if on[:, k].any() else 0.0 for k in (0, 1)])
+    rel = level - usual
+    mic_wins = on[:, 0] & (rel[:, 0] > rel[:, 1])
+    call_wins = on[:, 1] & ~(on[:, 0] & (rel[:, 0] > rel[:, 1]))
     out = []
     for start, end in spans:
-        part = stereo[int(start * rate):int(end * rate)].astype(np.float64)
-        if not len(part):
-            out.append(0)
-            continue
-        rms = np.sqrt(np.mean(part ** 2, axis=0))
-        out.append(0 if rms[0] >= rms[1] else 1)
+        a = min(f, int(start / TURN_FRAME))
+        b = min(f, max(a + 1, int(round(end / TURN_FRAME))))
+        mic, call = int(mic_wins[a:b].sum()), int(call_wins[a:b].sum())
+        if mic == call:  # nothing above the floor: the louder track, as before
+            part = rms[a:b]
+            out.append(0 if not len(part) or part[:, 0].mean() >= part[:, 1].mean() else 1)
+        else:
+            out.append(0 if mic > call else 1)
     return out
 
 

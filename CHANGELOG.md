@@ -5,6 +5,14 @@ tag.
 
 ## Unreleased
 
+### Fixed
+
+- Calls: a passage goes to the side that speaks in it, frame by frame against each track's usual
+  level, instead of the louder track over the whole passage; a word of yours inside someone
+  else's turn no longer takes their turn, nor their echo of you your reply.
+- The model repeating a whole phrase (often an attendee's name from the context sentence), or
+  writing more words than the passage could hold, is caught and retried like a shorter loop.
+
 ## 1.8.0 - 2026-11-30
 
 ### Added

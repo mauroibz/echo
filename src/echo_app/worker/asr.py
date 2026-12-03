@@ -64,15 +64,31 @@ def min_words(seconds: float) -> int:
 # sentence it began; and an unsure passage retried into "Y, y, y, y, …", which the retry kept for being more
 # confident and no shorter. Real speech repeats less ("sí, sí, sí", "no, no, no, no").
 LOOP = re.compile(r"((?:\b\w+\b[\s,.;:!?¿¡…-]*){1,3}?)\1{5,}", re.IGNORECASE)
+# A phrase of four to eight words said four or more times running. Seen 2026-12-03 on a call: a
+# 2.6 s turn heard on a speakerphone came back as a six-word phrase ending in an attendee's name
+# from the context sentence, nine times; the guard above, made for one to three words, let it
+# through unretried. People do not repeat a whole phrase four times in a row.
+PHRASE_LOOP = re.compile(r"((?:\b\w+\b[\s,.;:!?¿¡…-]*){4,8}?)\1{3,}", re.IGNORECASE)
+# More words than anyone says in the time: the same call's loop was 55 words in 2.6 s (21 a
+# second). Fast Spanish runs at about 4 words a second, so this only catches text the audio
+# cannot hold, whatever shape the hallucination takes.
+WORDS_PER_SECOND_MAX = 8.0
 
 
 def looping(text: str) -> bool:
-    return LOOP.search(text) is not None
+    return LOOP.search(text) is not None or PHRASE_LOOP.search(text) is not None
+
+
+def runaway(text: str, seconds: float, language: str = LANGUAGE) -> bool:
+    """The model wrote what the clip cannot hold: a loop, or far more words than its length allows."""
+    return looping(text) or word_count(text, language) > WORDS_PER_SECOND_MAX * seconds + 6
 
 
 def unloop(text: str) -> str:
     """A loop cut down to two of its repetitions."""
-    return LOOP.sub(lambda m: m.group(0)[:2 * len(m.group(1))], text).strip()
+    for pattern in (PHRASE_LOOP, LOOP):
+        text = pattern.sub(lambda m: m.group(0)[:2 * len(m.group(1))], text)
+    return text.strip()
 
 
 class ModelsMissing(RuntimeError):
@@ -368,8 +384,9 @@ class Engine:
         texts = [t for t, _lp in results]
         logprobs = [lp for _t, lp in results]
         flags: list[list[str]] = [[] for _ in clips]
-        short = [i for i, (c, t) in enumerate(zip(clips, texts))
-                 if words(t) < min_words(len(c) / SAMPLE_RATE) or looping(t)]
+        secs = [len(c) / SAMPLE_RATE for c in clips]
+        bad = lambda t, i: runaway(t, secs[i], language)  # noqa: E731
+        short = [i for i, t in enumerate(texts) if words(t) < min_words(secs[i]) or bad(t, i)]
         for fallback in ((None, False), (None, True)) if short else ():
             extra, bare = fallback
             if not short:
@@ -377,17 +394,17 @@ class Engine:
             retry = self._transcribe_batch([clips[i] for i in short], adapter, extra, bare=bare, language=language)
             still = []
             for i, (t, lp) in zip(short, retry):
-                if not looping(t) and (words(t) > words(texts[i]) or looping(texts[i])):
+                if not bad(t, i) and (words(t) > words(texts[i]) or bad(texts[i], i)):
                     log.info("passage retried with %s context: %d -> %d words", "no" if bare else "style-only",
                              words(texts[i]), words(t))
                     texts[i], logprobs[i] = t, lp
                     if "retried" not in flags[i]:
                         flags[i].append("retried")
-                if words(texts[i]) < min_words(len(clips[i]) / SAMPLE_RATE) or looping(texts[i]):
+                if words(texts[i]) < min_words(secs[i]) or bad(texts[i], i):
                     still.append(i)
             short = still
         for i in short:
-            if looping(texts[i]):
+            if bad(texts[i], i):
                 texts[i] = unloop(texts[i])
                 flags[i].append("loop")
             if words(texts[i]) < min_words(len(clips[i]) / SAMPLE_RATE):
@@ -402,7 +419,7 @@ class Engine:
             retry = self._transcribe_batch([clips[i] for i in unsure], adapter, extra, bare=bare, language=language)
             still = []
             for i, (t, lp) in zip(unsure, retry):
-                if lp is not None and lp > logprobs[i] and words(t) >= words(texts[i]) and not looping(t):
+                if lp is not None and lp > logprobs[i] and words(t) >= words(texts[i]) and not bad(t, i):
                     log.info("unsure passage retried with %s context: %.2f -> %.2f", "no" if bare else "style-only",
                              logprobs[i], lp)
                     texts[i], logprobs[i] = t, lp

@@ -26,6 +26,27 @@ def test_loops_are_recognized():
     assert asr.unloop("Esto es para. " + "para. " * 39 + "para.") == "Esto es para. para. para."
 
 
+def test_phrase_loops_and_impossible_word_rates():
+    # A whole phrase over and over, ending in a name from the context sentence (invented here).
+    phrase = "El informe queda para Tomás, " * 9 + "el informe queda para T"
+    assert asr.looping(phrase) and asr.runaway(phrase, 2.6)
+    assert asr.unloop(phrase).count("para Tomás") == 2
+    for real in ("Lo mando hoy, lo mando hoy, lo mando hoy.",  # three times can be speech
+                 "Este es el plano del primer piso. Este otro es del segundo. ¿Y el tercero dónde está?"):
+        assert not asr.looping(real) and not asr.runaway(real, 4.0)
+    names = "Tomás, Inés, Rodrigo, Lucía, Paula, Martín, Sofía, Julián, Carla, Bruno, Elena, Andrés"
+    assert not asr.looping(names) and asr.runaway(names, 0.6)  # twelve names in 0.6 s: not heard
+    assert not asr.runaway(names, 3.0)
+
+
+def test_a_phrase_loop_is_retried():
+    clip = np.zeros(int(16000 * 2.6), dtype=np.int16)
+    loop = "El informe queda para Tomás, " * 9
+    eng, calls = _engine([(loop, -0.10), ("Ayer cerramos la compra de los equipos.", -0.2)])
+    (text, flags, _lp), = eng.transcribe_flagged([clip])
+    assert text == "Ayer cerramos la compra de los equipos." and flags == ["retried"]
+
+
 def test_a_retry_into_a_loop_is_not_kept():
     clip = np.zeros(16000 * 20, dtype=np.int16)
     # Unsure, then a retry that is more confident but loops: the first text stays.
