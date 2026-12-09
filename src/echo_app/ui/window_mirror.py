@@ -7,6 +7,7 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 
 from .. import mirror, settings
+from ..library import RECORDING
 from .common import run_task
 
 CHANGED_DELAY_MS = 3000  # a recording settles (a summary follows its transcript) before it is copied
@@ -23,6 +24,8 @@ class MirrorMixin:
         self._mirror_timer = QTimer(self, singleShot=True, interval=CHANGED_DELAY_MS, timeout=self._mirror_run)
         self._mirror_every = QTimer(self, interval=FULL_PASS_MS, timeout=lambda: self.mirror_now())
         self.details.mirror_of = self.model.mirror_states
+        self.details.mirror_ticks = self.model.mirror_ticks
+        self.details.set_ticked = lambda rec, m, on: self.set_mirror_ticked([rec], m, on)
         self.details.open_folder = lambda folder: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
         self._mirror_configure()
         if self.library.read_only:
@@ -31,6 +34,60 @@ class MirrorMixin:
         self.model.recordings_changed.connect(self._mirror_changed)
         self._mirror_every.start()
         QTimer.singleShot(4000, lambda: self.mirror_now())
+
+    # ---- the checkbox: which recordings go to a work mirror ----
+    def _mirror_click(self, idx, pos) -> bool:
+        """A click on a row's mirror checkbox ticks or unticks it; True when it was one."""
+        from .library_view import ROLE_REC, ROW_REC
+
+        if self.library.read_only or self.model.kind(idx.row()) != ROW_REC:
+            return False
+        rec = idx.data(ROLE_REC)
+        if rec is None or rec.meta.state == RECORDING:
+            return False
+        ticks = self.model.mirror_ticks(rec)
+        for (m, state, on), box in zip(ticks, self.delegate.mirror_boxes(self.list.visualRect(idx), len(ticks))):
+            if box.adjusted(-3, -3, 3, 3).contains(pos):
+                if state.kind != mirror.OFF and not on:
+                    # A collection or a tag sends it; a tick would change nothing.
+                    self.show_message(state.text)
+                else:
+                    self.set_mirror_ticked([rec], m, not on)
+                return True
+        return False
+
+    def set_mirror_ticked(self, recs, m: mirror.Mirror, on: bool):
+        """Tick or untick recordings for a mirror; the copy follows within seconds."""
+        changed = [r for r in recs if mirror.checked(r, m) != on]
+        for r in changed:
+            mirror.set_checked(r, m, on)
+            self.model.reload(r.id)
+        if not changed:
+            return
+        self._update_tags()
+        if self.player.rec is not None and any(r.id == self.player.rec.id for r in changed):
+            self.player.tags.set_tags(self.player.rec.meta.tags)
+        self.details.refresh()
+        self.list.viewport().update()
+        if on:
+            self._mirror_changed([r.id for r in changed])
+        else:
+            copied = [r for r in changed if (m.path / "recordings" / r.id).is_dir()]
+            if copied:
+                self.show_message(f"Unticked: the copy already in {m.label()} stays there (a mirror keeps "
+                                  "everything it was given).")
+
+    def _mirror_menu(self, menu, recs):
+        """"Send to <mirror>" in a row's menu, for each mirror with a checkbox."""
+        recs = [r for r in recs if r.meta.state != RECORDING]
+        if not recs or self.library.read_only:
+            return
+        for m in self.model.tick_mirrors():
+            on = all(mirror.checked(r, m) for r in recs)
+            a = menu.addAction(f"Send to {m.label()}")
+            a.setCheckable(True)
+            a.setChecked(on)
+            a.triggered.connect(lambda checked, m=m, recs=recs: self.set_mirror_ticked(recs, m, checked))
 
     def _mirror_configure(self):
         cfg, _ = settings.load()

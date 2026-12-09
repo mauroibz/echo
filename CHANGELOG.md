@@ -7,9 +7,9 @@ tag.
 
 ### Added
 
-- Mirrors: recordings are copied, in Echo's own layout, to folders chosen in Settings, each with
-  the tags that send a recording there (`*` for all, `client:` for a whole category, a plain tag
-  for meetings picked one by one). Several computers can fill one folder (a homelab with every
+- Mirrors: recordings are copied, in Echo's own layout, to folders chosen in Settings. A backup
+  takes every recording; another mirror takes the ones you tick (a checkbox on each row and in
+  Details), those in some collections, or those with some tags (`client:` for a whole category). Several computers can fill one folder (a homelab with every
   meeting, a work server with the tagged ones), nothing is removed from it, and each recording
   also gets `transcript.md`, the minutes and a `metadata.json` for other systems. An Echo pointed
   at a mirror reads it all, read-only. The list and Details show what is copied;

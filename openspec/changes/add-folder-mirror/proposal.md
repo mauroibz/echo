@@ -10,8 +10,8 @@ that stays in step as recordings change, and that an Echo can open to read them 
 
 ## What Changes
 
-- Settings → Mirrors: folders, each with the tags that send a recording there (`*` all, `client:` a
-  whole category, a plain tag for meetings picked one by one).
+- Settings → Mirrors: folders, each a backup (every recording) or the chosen ones: ticked with a
+  checkbox on each row, filed in some collections, or with some tags (`client:` a whole category).
 - A mirror is laid out as Echo's data folder (`recordings/<id>/`, `sets/`, marked by
   `echo-mirror.json`), plus `transcript.md`, a Markdown file per bundle part and `metadata.json` per
   recording for readers that are not Echo. Several computers can copy into one mirror.

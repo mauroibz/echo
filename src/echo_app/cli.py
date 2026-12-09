@@ -166,8 +166,7 @@ def _cmd_mirror(args) -> int:
     if args.add or args.remove:
         return _mirror_setup(args, cfg, lib)
     if not mirrors:
-        print("No mirror is set up: add a folder and its tags in Settings, Mirrors "
-              "(or mirrors in settings.toml).", file=sys.stderr)
+        print("No mirror is set up: add one in Settings, Mirrors, or with echo-app mirror --add.", file=sys.stderr)
         return 2
     results = [] if args.status else mirror.sync(lib, mirrors, force=args.force)
     if args.json:
@@ -180,7 +179,8 @@ def _cmd_mirror(args) -> int:
                 if st.kind != mirror.OFF:
                     rows.append({"id": rec.id, "title": rec.meta.title, "state": st.kind, "detail": st.text,
                                  "folder": str(st.folder) if st.folder else None})
-            item = {"folder": str(m.path), "tags": list(m.tags), "recordings": rows}
+            item = {"name": m.label(), "folder": str(m.path), "everything": m.everything, "check": m.check or None,
+                    "collections": list(m.collections), "tags": list(m.tags), "recordings": rows}
             if results:
                 r = results[k]
                 item["pass"] = {"copied": r.written, "unchanged": r.unchanged, "waiting": r.waiting,
@@ -208,17 +208,22 @@ def _mirror_setup(args, cfg, lib) -> int:
     if args.add:
         folder = Path(args.add).expanduser().absolute()
         tags = mirror.parse_rules(args.tags or "")
-        if not tags:
-            print("give --tags: the tags that send a recording there (\"exportar, client:\"), or * for every "
-                  "recording", file=sys.stderr)
+        everything = args.all or tags == [mirror.ALL]
+        cols = [c.strip() for c in (args.collections or "").split(",") if c.strip()]
+        check = mirror.check_tag(args.check) if args.check else ""
+        if not (everything or check or cols or tags):
+            print("say what goes there: --all, or any of --check TAG (a checkbox in the window), "
+                  "--collections \"A, B\" and --tags \"client:, exportar\"", file=sys.stderr)
             return 2
         why = mirror.check_folder(lib, folder)
         if why:
             print(f"{folder}: {why}", file=sys.stderr)
             return 2
-        cfg.mirrors = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)]
-        cfg.mirrors.append({"folder": str(folder), "tags": tags})
-        print(f"Mirror {folder}: {', '.join(tags)}")
+        entry = mirror.normalized({"name": args.name or "", "folder": str(folder), "everything": everything,
+                                   "check": check, "collections": cols, "tags": tags})
+        cfg.mirrors = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)] + [entry]
+        m = mirror.configured(type(cfg)(mirrors=[entry]))[0]
+        print(f"Mirror {m.label()} ({folder}): {_mirror_takes(m)}")
     else:
         folder = Path(args.remove).expanduser().absolute()
         kept = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)]
@@ -229,6 +234,14 @@ def _mirror_setup(args, cfg, lib) -> int:
         print(f"Mirror {folder} removed; what it holds stays.")
     save(cfg)
     return 0
+
+
+def _mirror_takes(m) -> str:
+    if m.everything:
+        return "every recording"
+    bits = ([f"ticked (#{m.check})"] if m.check else []) + [f"collection {c}" for c in m.collections] + \
+        [f"#{t}" for t in m.tags]
+    return "the chosen recordings: " + ", ".join(bits)
 
 
 def _cmd_export(args) -> int:
@@ -491,15 +504,23 @@ or removed mirror at its next pass over the library (within ten minutes).
 
   echo-app mirror                  one pass
   echo-app mirror --status --json  each mirror and the state of every recording it takes, writing nothing
-  echo-app mirror --add ~/Mirrors/work --tags "exportar, client:"   set up a mirror (or change its tags)
-  echo-app mirror --remove ~/Mirrors/work                          stop copying there""")
+  echo-app mirror --add ~/Mirrors/homelab --all                      a backup: every recording
+  echo-app mirror --add ~/Mirrors/work --name Trabajo --check trabajo --tags "client:"
+                                   the ticked ones (a checkbox in the list) and every client's meetings
+  echo-app mirror --remove ~/Mirrors/work                            stop copying there""")
     s.add_argument("--status", action="store_true", help="only report, write nothing")
     s.add_argument("--force", action="store_true", help="read every recording again, even unchanged ones")
     s.add_argument("--json", action="store_true", help="each mirror, the pass and every recording it takes as JSON")
     g = s.add_mutually_exclusive_group()
-    g.add_argument("--add", metavar="FOLDER", help="set up a mirror in that folder (it must exist), with --tags")
+    g.add_argument("--add", metavar="FOLDER", help="set up a mirror in that folder (it must exist), or change one")
     g.add_argument("--remove", metavar="FOLDER", help="stop copying to that folder; its contents stay")
-    s.add_argument("--tags", metavar="RULES", help='with --add: "exportar, client:" or * for every recording')
+    s.add_argument("--name", help="with --add: the name the window shows (default: the folder's)")
+    s.add_argument("--all", action="store_true", help="with --add: every recording goes")
+    s.add_argument("--check", metavar="TAG", help="with --add: a checkbox in the list ticks the recordings that "
+                                                  "go; ticking sets this tag")
+    s.add_argument("--collections", metavar="A,B", help="with --add: every recording in these collections goes")
+    s.add_argument("--tags", metavar="RULES", help='with --add: recordings with these tags go ("client:" = the '
+                                                   'whole category)')
     s.set_defaults(func=_cmd_mirror)
 
     s = sub.add_parser("bundle", help="recordings as Markdown for an assistant: the transcript and, with Echo "

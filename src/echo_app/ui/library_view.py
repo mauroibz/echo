@@ -267,6 +267,22 @@ class LibraryModel(QAbstractListModel):
             return []
         return self._mirror.all_of(rec, self.mirrors)
 
+    def tick_mirrors(self) -> list[mirror.Mirror]:
+        """The mirrors with a checkbox on each row, in Settings order."""
+        return [m for m in self.mirrors if m.check and not m.everything]
+
+    def mirror_ticks(self, rec: Recording) -> list[tuple[mirror.Mirror, mirror.State, bool]]:
+        """Each checkbox mirror with the recording's state there and whether it is ticked."""
+        return [(m, self._mirror.of(rec, m), mirror.checked(rec, m)) for m in self.tick_mirrors()]
+
+    def mirror_mark(self, rec: Recording) -> mirror.State:
+        """What the other mirrors show on the row: the worst state, but a backup (everything goes)
+        only when something needs a look, or every row would carry it."""
+        states = [s for m in self.mirrors if not (m.check and not m.everything)
+                  for s in [self._mirror.of(rec, m)]
+                  if s.kind != mirror.OFF and not (m.everything and s.kind in (mirror.SYNCED, mirror.WAITING))]
+        return mirror.worst(states)
+
     def is_expanded(self, sid: str) -> bool:
         return sid in self.expanded
 
@@ -545,6 +561,16 @@ class LibraryModel(QAbstractListModel):
         return len(self._all)
 
 
+def _tick_icon(state: mirror.State, ticked: bool) -> tuple[str, str]:
+    """(icon, color) for a row's checkbox: empty when the mirror does not take it, a ticked box when
+    it does because of the tick, a bare check when a collection or tag sends it; the color says
+    whether it is copied (foam), failed (amber) or still to go (muted)."""
+    if state.kind == mirror.OFF:
+        return "square-empty", "on_deep_muted"  # "square" is drawn filled (the stop button)
+    color = {mirror.SYNCED: "foam", mirror.FAILED: "amber"}.get(state.kind, "on_deep_muted")
+    return ("square-check" if ticked else "check"), color
+
+
 def _mirror_icon(state: mirror.State) -> tuple[str, str] | None:
     """(icon, color) for a row's mirror state: synced is quiet, a failure warns, the rest wait."""
     return {mirror.SYNCED: ("share", "foam"), mirror.FAILED: ("warning", "amber"),
@@ -560,6 +586,7 @@ class RowDelegate(QStyledItemDelegate):
 
     INDENT = 22  # part rows sit under their set
     CHEVRON = 18
+    BOX = 18  # a mirror's checkbox on a row
 
     def sizeHint(self, option, index) -> QSize:
         fm = QFontMetrics(option.font)
@@ -569,6 +596,14 @@ class RowDelegate(QStyledItemDelegate):
             return QSize(200, fm.height() + 16)
         extra = fm.height() + 3 if index.data(ROLE_SNIPPET) else 0
         return QSize(200, fm.height() * 2 + self.PAD * 2 + 8 + extra)
+
+    def mirror_boxes(self, rect: QRect, n: int) -> list[QRect]:
+        """Where a recording row's mirror checkboxes are drawn (and clicked), from the right edge."""
+        card = QRectF(rect).adjusted(self.MARGIN, 2, -self.MARGIN, -2)
+        r = card.adjusted(self.PAD + 2, self.PAD - 2, -self.PAD, -self.PAD + 2).toRect()
+        h = QFontMetrics(theme.display_font(1.0, QFont.Weight.Bold)).height()
+        y = r.top() + (h - self.BOX) // 2
+        return [QRect(r.right() - self.BOX - k * (self.BOX + 6), y, self.BOX, self.BOX) for k in range(n)]
 
     def chevron_rect(self, rect: QRect) -> QRect:
         """Where a set row's expand arrow is drawn (and clicked)."""
@@ -674,7 +709,16 @@ class RowDelegate(QStyledItemDelegate):
             sz = 16
             tinted_icon(name, color or "on_deep").paint(p, QRect(x, r.top() + (bfm.height() - sz) // 2, sz, sz))
             x += sz + 7
-        mark = _mirror_icon(mirror.worst(index.model().mirror_states(rec))) if linked is None and not live else None
+        mark = None
+        if linked is None and not live:
+            ticks = index.model().mirror_ticks(rec)
+            boxes = self.mirror_boxes(option.rect, len(ticks))
+            for (_m, state, on), box in zip(ticks, boxes):
+                name_, color_ = _tick_icon(state, on)
+                tinted_icon(name_, color_).paint(p, box.adjusted(1, 1, -1, -1))
+            if boxes:
+                right_edge = boxes[-1].left() - 8
+            mark = _mirror_icon(index.model().mirror_mark(rec))
         if mark is not None:
             sz = 14
             tinted_icon(*mark).paint(p, QRect(right_edge - sz, r.top() + (bfm.height() - sz) // 2, sz, sz))

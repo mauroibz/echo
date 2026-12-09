@@ -1,15 +1,19 @@
 ## ADDED Requirements
 
-### Requirement: Mirrors take recordings by tag
-The user SHALL be able to list mirror folders in Settings, each with rules: `*` takes every
-recording, `category:` every recording with a tag of that category, any other rule recordings with
-that tag, compared without case or accents; tags carried by people SHALL NOT count. A recording
-SHALL be copied only once its transcript is done. Echo SHALL NOT create a mirror's folder, and
-SHALL refuse a folder that holds an Echo library that is not a mirror, its own included.
+### Requirement: Mirrors take every recording or the chosen ones
+The user SHALL be able to list mirror folders in Settings, each with a name and either every
+recording (a backup) or the chosen ones. Chosen recordings SHALL be those ticked for that mirror
+(the tick is a tag, by default the mirror's name, so it travels with the recording), those filed in
+the collections the mirror names, and those with a tag a rule selects: `category:` any tag of that
+category, any other rule that tag, compared without case or accents; tags carried by people SHALL
+NOT count. A recording SHALL be copied only once its transcript is done. Echo SHALL NOT create a
+mirror's folder, and SHALL refuse a folder that holds an Echo library that is not a mirror, its own
+included. A mirror written in the first form (`tags` only) SHALL read as a backup when its tags
+hold `*`, and otherwise as chosen recordings whose first plain tag is the tick.
 
 #### Scenario: A homelab and a work server
-- **WHEN** the homelab's rule is `*`, the work server's is `exportar, client:`, and three transcribed recordings are tagged `client:Acme`, `exportar` and `nota`
-- **THEN** the homelab has all three and the work server the first two
+- **WHEN** the homelab copies every recording, the work server takes ticked recordings, the collection Clientes and `client:`, and four transcribed recordings are ticked, filed in Clientes, tagged `client:Acme` and tagged `nota`
+- **THEN** the homelab has all four and the work server the first three
 
 #### Scenario: Unmounted folder
 - **WHEN** a mirror's folder is on a share that is not mounted
@@ -58,22 +62,32 @@ forced.
 - **THEN** the recording shows the failure, has no `meta.json` in the mirror, and is complete after the next pass
 
 ### Requirement: The window shows mirrors
-While mirrors are set up, the list SHALL mark each recording a mirror takes as copied, waiting for
-its transcript, waiting to be copied, or failed (with several mirrors, the one that needs
-attention), and Details SHALL have a line per mirror with the time it was copied or why not, and
-open its folder. The window SHALL copy changed recordings within seconds, pass over the whole
+While mirrors are set up, each list row SHALL have a checkbox per mirror of ticked recordings: empty
+when that mirror does not take it, ticked when the tick sends it, a bare check when a collection or
+a tag does, colored by whether it is copied, still to go or failed; a click SHALL tick or untick it.
+Details SHALL have the same boxes ("Send to <name>") and the row menu SHALL tick a selection. Other
+mirrors SHALL mark a row only when it needs attention (a backup) or with its state (a mirror of
+collections or tags). Details SHALL have a line per mirror with the time it was copied or why not,
+and open its folder. The window SHALL copy changed recordings within seconds, pass over the whole
 library at start and every ten minutes, and say a failure once.
 
-#### Scenario: Tagging a meeting
-- **WHEN** the user tags a transcribed meeting `exportar` with the window open
-- **THEN** within seconds it is in the work server's mirror and Details says since when, with a button that opens its folder
+#### Scenario: Ticking a meeting
+- **WHEN** the user ticks a transcribed meeting's Trabajo box in the list with the window open
+- **THEN** it gets the tag `trabajo`, within seconds it is in the work server's mirror, the box turns foam, and Details says since when, with a button that opens its folder
+
+#### Scenario: Unticking a copied meeting
+- **WHEN** the user unticks a meeting already copied to Trabajo
+- **THEN** the tag goes, the copy stays in the mirror, and the window says so
 
 ### Requirement: Mirrors from the command line
 `echo-app mirror` SHALL do one pass over every mirror, `--status` SHALL write nothing, `--force`
 SHALL read every recording again, and `--json` SHALL print each mirror with its pass and the state
-of every recording it takes. It SHALL exit with 2 when no mirror is set up or the recordings folder
-is itself a mirror, and with 1 when a recording or a folder failed.
+of every recording it takes. `--add FOLDER` with `--all`, or any of `--check TAG`, `--collections`
+and `--tags`, SHALL set up a mirror (or change the one in that folder) with the checks Settings
+applies, and `--remove FOLDER` SHALL stop one, leaving its contents. It SHALL exit with 2 when no
+mirror is set up, a mirror cannot be added, or the recordings folder is itself a mirror, and with 1
+when a recording or a folder failed.
 
 #### Scenario: From a timer
-- **WHEN** `echo-app mirror --json` runs with one mirror for `exportar` and one tagged meeting
+- **WHEN** `echo-app mirror --json` runs with one mirror ticked by `exportar` and one ticked meeting
 - **THEN** the meeting is copied and the output lists it with state `synced`

@@ -29,6 +29,8 @@ class LibraryActionsMixin:
         if obj is self.list.viewport() and event.type() == QEvent.Type.MouseButtonPress \
                 and event.button() == Qt.MouseButton.LeftButton:
             idx = self.list.indexAt(event.position().toPoint())
+            if idx.isValid() and self._mirror_click(idx, event.position().toPoint()):
+                return True
             if idx.isValid() and self.model.kind(idx.row()) == ROW_SET \
                     and self.delegate.chevron_rect(self.list.visualRect(idx)).contains(event.position().toPoint()):
                 self._toggle_expanded(self.model.row_id(idx.row()))
@@ -78,6 +80,7 @@ class LibraryActionsMixin:
             recs = self._selected_recordings()
             self._extension_actions(m, recs, f"{len(recs)} recordings")
             self._collection_menu(m)
+            self._mirror_menu(m, recs)
             m.addAction("Icon…", self.pick_icon)
             m.addSeparator()
             m.addAction(icon("delete"), "Delete…", self.delete_selected)
@@ -129,6 +132,7 @@ class LibraryActionsMixin:
         m.addAction(icon("folder"), "Show in folder", self.show_in_folder)
         if rec.meta.state != RECORDING:
             self._collection_menu(m)
+            self._mirror_menu(m, [rec])
             m.addAction("Icon…", self.pick_icon)
         m.addSeparator()
         d = m.addAction(icon("delete"), "Delete…", self.delete_selected)

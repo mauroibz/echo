@@ -10,10 +10,11 @@ from PySide6.QtCore import QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QProgressBar, QPushButton, QSpinBox, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QRadioButton,
+                               QSpinBox, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__, dictionary, doctor, features, models, selfcmd, settings, transcription
+from .. import (APP_NAME, __version__, collections, dictionary, doctor, features, models, selfcmd, settings,
+                transcription)
 from . import motion, theme
 from .common import icon, run_task
 
@@ -545,68 +546,178 @@ class ExportLibraryDialog(FittedDialog):
 
 
 class MirrorPage(QWidget):
-    """Mirrors: folders recordings are copied to in Echo's own layout, each with the tags that send
-    a recording there."""
+    """Mirrors: folders recordings are copied to in Echo's own layout. Each takes every recording (a
+    backup) or the chosen ones: ticked in the list, in some collections, or with some tags."""
 
-    def __init__(self, mirrors: list[dict], data_dir: Path, parent=None):
+    def __init__(self, mirrors: list[dict], data_dir: Path, collection_names=(), parent=None):
+        from .. import mirror
+
         super().__init__(parent)
         self.data_dir = data_dir
+        self.mirrors = [mirror.normalized(m) for m in mirrors]
+        self._names = list(collection_names)
+        self._row = -1
         lay = QVBoxLayout(self)
-        lay.addWidget(_dim("Recordings with one of a folder's tags are copied there as Echo keeps them, with the "
-                           "transcript, the minutes and a metadata.json for other systems. Use * to copy "
-                           "every recording (a homelab), client: for every client's meetings, or a tag you "
-                           "add by hand, such as exportar, for the ones you choose (a work server). Several "
-                           "computers can copy into one folder, and Echo can open it as its recordings "
-                           "folder to read them all. Nothing is ever removed from a mirror."))
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Folder", "Tags"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().hide()
-        self.table.setToolTip("Double-click a cell to change it. Separate tags with commas; tags compare without "
-                              "case or accents, and tags on people do not count.")
-        for m in mirrors:
-            self._add_row(m.get("folder", ""), ", ".join(m.get("tags") or []))
-        lay.addWidget(self.table, 1)
+        lay.addWidget(_dim("Recordings are copied as Echo keeps them, with the transcript, the minutes and a "
+                           "metadata.json for other systems. A backup takes every recording; a work folder takes "
+                           "the ones you tick in the list, or those in a collection or with a tag. Several "
+                           "computers can copy into one folder, and Echo can open it to read them all. Nothing "
+                           "is ever removed from a mirror."))
+        self.list = QListWidget()
+        self.list.setMaximumHeight(110)
+        self.list.currentRowChanged.connect(self._select)
+        lay.addWidget(self.list)
         row = QHBoxLayout()
         add = QPushButton(icon("folder"), "Add folder…")
         add.clicked.connect(self._add)
-        remove = QPushButton(icon("delete"), "Remove")
-        remove.clicked.connect(lambda: [self.table.removeRow(r) for r in
-                                        sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)])
+        self.remove = QPushButton(icon("delete"), "Remove")
+        self.remove.clicked.connect(self._remove)
         row.addWidget(add)
-        row.addWidget(remove)
+        row.addWidget(self.remove)
         row.addStretch(1)
         lay.addLayout(row)
 
-    def _add_row(self, folder: str, tags: str):
-        r = self.table.rowCount()
-        self.table.insertRow(r)
-        self.table.setItem(r, 0, QTableWidgetItem(folder))
-        self.table.setItem(r, 1, QTableWidgetItem(tags))
+        self.form = QWidget()
+        f = self._form = QFormLayout(self.form)
+        f.setContentsMargins(0, 6, 0, 0)
+        f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Trabajo, Homelab…")
+        f.addRow("Name", self.name)
+        folder_row = QHBoxLayout()
+        self.folder = QLineEdit()
+        choose = QPushButton("Choose…")
+        choose.clicked.connect(self._choose)
+        folder_row.addWidget(self.folder, 1)
+        folder_row.addWidget(choose)
+        f.addRow("Folder", folder_row)
+        self.everything = QRadioButton("Every recording (a backup)")
+        self.chosen = QRadioButton("The recordings I choose:")
+        self.chosen.toggled.connect(self._enable)
+        f.addRow("Copies", self.everything)
+        f.addRow("", self.chosen)
+        self.use_check = QCheckBox("Those I tick in the list (a checkbox on each recording)")
+        self.use_check.toggled.connect(self._enable)
+        f.addRow("", self.use_check)
+        self.check = QLineEdit()
+        self.check.setToolTip("Ticking a recording gives it this tag, so the choice travels with it to your other "
+                              "computers and works from echo-app tag.")
+        f.addRow("Tag it sets", self.check)
+        self.collections = QListWidget()
+        self.collections.setMaximumHeight(90)
+        f.addRow("Those in", self.collections)
+        self.tags = QLineEdit()
+        self.tags.setPlaceholderText("client:, exportar")
+        self.tags.setToolTip("Separate tags with commas; client: takes every tag of that category. Tags compare "
+                             "without case or accents, and tags on people do not count.")
+        f.addRow("Those tagged", self.tags)
+        lay.addWidget(self.form)
+        lay.addStretch(1)
+        for m in self.mirrors:
+            self.list.addItem(self._title(m))
+        self.list.setCurrentRow(0 if self.mirrors else -1)
+        self._select(self.list.currentRow())
+
+    @staticmethod
+    def _title(m: dict) -> str:
+        return f"{m['name'] or Path(m['folder']).name}   —   {m['folder']}"
+
+    def _select(self, row: int):
+        self._store()
+        self._row = row
+        self.form.setVisible(row >= 0)
+        self.remove.setEnabled(row >= 0)
+        if row < 0:
+            return
+        m = self.mirrors[row]
+        self.name.setText(m["name"])
+        self.folder.setText(m["folder"])
+        (self.everything if m["everything"] else self.chosen).setChecked(True)
+        self.use_check.setChecked(bool(m["check"]) or not (m["collections"] or m["tags"]))
+        self.check.setText(m["check"])
+        self.collections.clear()
+        names = self._names + [c for c in m["collections"] if c not in self._names]
+        for n in names:
+            item = QListWidgetItem(n)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if n in m["collections"] else Qt.CheckState.Unchecked)
+            self.collections.addItem(item)
+        if not names:
+            item = QListWidgetItem("No collections yet")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.collections.addItem(item)
+        self.tags.setText(", ".join(m["tags"]))
+        self._enable()
+
+    def _enable(self):
+        chosen = self.chosen.isChecked()
+        for w in (self.use_check, self.check, self.collections, self.tags):
+            self._form.setRowVisible(w, chosen)  # a backup takes everything: nothing to choose
+        self.check.setEnabled(self.use_check.isChecked())
+
+    def _store(self):
+        """The form back into the mirror it shows."""
+        from .. import mirror
+
+        if not (0 <= self._row < len(self.mirrors)):
+            return
+        name = self.name.text().strip()
+        check = (self.check.text().strip() or mirror.check_tag(name or Path(self.folder.text()).name)) \
+            if self.use_check.isChecked() else ""
+        cols = [self.collections.item(i).text() for i in range(self.collections.count())
+                if self.collections.item(i).checkState() == Qt.CheckState.Checked]
+        m = mirror.normalized({"name": name, "folder": self.folder.text().strip(),
+                               "everything": self.everything.isChecked(), "check": check,
+                               "collections": cols, "tags": mirror.parse_rules(self.tags.text())})
+        self.mirrors[self._row] = m
+        self.list.item(self._row).setText(self._title(m))
+
+    def _choose(self):
+        d = QFileDialog.getExistingDirectory(self, "Mirror folder", self.folder.text() or str(Path.home()))
+        if d:
+            self.folder.setText(d)
 
     def _add(self):
         d = QFileDialog.getExistingDirectory(self, "Mirror folder", str(Path.home()))
         if d:
-            self._add_row(d, "*")
-            self.table.editItem(self.table.item(self.table.rowCount() - 1, 1))
+            self.add_mirror(d)
+
+    def add_mirror(self, folder: str, everything: bool = True):
+        """A new mirror for `folder`, shown in the form: a backup unless told otherwise."""
+        from .. import mirror
+
+        self._store()
+        name = Path(folder).name
+        self.mirrors.append(mirror.normalized({"name": name, "folder": folder, "everything": everything,
+                                               "check": "" if everything else mirror.check_tag(name)}))
+        self.list.addItem(self._title(self.mirrors[-1]))
+        self.list.setCurrentRow(len(self.mirrors) - 1)
+
+    def _remove(self):
+        row = self.list.currentRow()
+        if row < 0:
+            return
+        self._row = -1  # nothing to store back
+        del self.mirrors[row]
+        self.list.takeItem(row)
+        self._select(self.list.currentRow())
 
     def values(self) -> list[dict]:
         """The mirrors as settings keep them; raises ValueError naming a folder that cannot take one."""
         from .. import mirror
 
+        self._store()
         out = []
-        for r in range(self.table.rowCount()):
-            folder = (self.table.item(r, 0).text() if self.table.item(r, 0) else "").strip()
-            tags = mirror.parse_rules(self.table.item(r, 1).text() if self.table.item(r, 1) else "")
-            if not folder:
+        for m in self.mirrors:
+            if not m["folder"]:
                 continue
-            if not tags:
-                raise ValueError(f"give {folder} at least one tag, or * for every recording")
-            why = mirror.check_folder(_Probe(self.data_dir), Path(folder))
+            if not (m["everything"] or m["check"] or m["collections"] or m["tags"]):
+                raise ValueError(f"say what {m['name']} copies: every recording, or the ones you tick, "
+                                 "a collection or a tag")
+            why = mirror.check_folder(_Probe(self.data_dir), Path(m["folder"]))
             if why:
                 raise ValueError(why)
-            out.append({"folder": str(Path(folder).expanduser()), "tags": tags})
+            out.append(dict(m, folder=str(Path(m["folder"]).expanduser())))
         return out
 
 
@@ -691,7 +802,9 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self.dictionary, "Dictionary")
         self.watched = WatchedFoldersPage(self.cfg.watch_dirs, self.cfg.watch_collections)
         self.tabs.addTab(self.watched, "Import")
-        self.mirror = MirrorPage(self.cfg.mirrors, self.cfg.data_path)
+        lib = getattr(parent, "library", None)
+        names = [c.name for c in collections.all_of(lib)] if lib is not None else []
+        self.mirror = MirrorPage(self.cfg.mirrors, self.cfg.data_path, names)
         self.tabs.addTab(self.mirror, "Mirrors")
         # Pages from extensions; each one's apply() saves it on OK.
         self.pages = list(pages)

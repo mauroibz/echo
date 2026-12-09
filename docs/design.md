@@ -795,10 +795,15 @@ reading Echo think work is pending), voiceprints, and what an extension marks pr
 note emptied and keeps `ask.json`. One rule for every mirror: a homelab gains nothing from those
 files, since the Echo reading it does not edit.
 
-**Which recordings.** Each mirror has a list of rules (`mirrors` in settings: folder and tags):
-`*` takes everything, `category:` every tag of that category, any other rule one tag. Only the
-recording's own tags count, not its people's (which search does count), so a meeting never leaves
-because of who spoke in it. A recording goes once its transcript is done.
+**Which recordings.** A mirror (`mirrors` in settings: name, folder, `everything`, `check`,
+`collections`, `tags`) takes every recording, or the chosen ones: those carrying its check tag, those
+filed in one of its collections, and those with a tag a rule selects (`category:` every tag of that
+category, any other rule one tag). The checkbox on each row is a tag rather than a field of its own:
+the choice then travels in `meta.json` to the other computers, `echo-app tag` sets it, search finds
+it, and nothing new is stored. Only the recording's own tags count, not its people's (which search
+does count), so a meeting never leaves because of who spoke in it. A recording goes once its
+transcript is done. The first form of a mirror (`folder` and `tags` only) still reads: `*` was a
+backup, and the first plain tag acted as the tick.
 
 **An archive.** Nothing is removed from a mirror for a recording that was deleted or lost its tag:
 a homelab is where meetings survive freeing space on a laptop, and a mirror written by several

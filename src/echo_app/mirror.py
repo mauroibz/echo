@@ -1,7 +1,8 @@
 """Mirrors: recordings copied, in Echo's own layout, to folders other machines and systems read (stdlib only).
 
-A mirror is a folder and a list of tags. Every recording carrying one of the tags (`*`: every
-recording) is copied there as Echo stores it, so the folder is itself an Echo data folder:
+A mirror is a folder and what goes there: every recording (a backup), or the chosen ones (a work
+server): those ticked with the mirror's checkbox, those in some collections, or those with some
+tags. Each is copied there as Echo stores it, so the folder is itself an Echo data folder:
 
     <mirror>/
         echo-mirror.json             says this is a mirror (an Echo opening it is read-only)
@@ -49,7 +50,7 @@ from pathlib import Path
 from . import locks
 from .fsutil import atomic_write_bytes, atomic_write_json, fsync_dir, read_json
 from .library import META as META_FILE
-from .library import MIRROR_MARKER, READY, T_DONE, Library, Recording, fold_tag, tag_category
+from .library import MIRROR_MARKER, READY, T_DONE, Library, Recording, clean_tag, fold_tag, tag_category
 
 log = logging.getLogger(__name__)
 
@@ -81,15 +82,22 @@ _THREAD_LOCK = threading.Lock()  # one pass at a time in this process; the file 
 
 @dataclass(frozen=True)
 class Mirror:
+    """A folder and what goes there: every recording, or the chosen ones. A recording is chosen by
+    its check (a tag the window sets from a checkbox, so it travels in meta.json and works from
+    `echo-app tag`), by its collection, or by one of `tags` (`client:` takes the whole category)."""
     folder: str
-    tags: tuple[str, ...]
+    tags: tuple[str, ...] = ()
+    name: str = ""
+    everything: bool = False
+    check: str = ""  # the tag the checkbox sets; "" = no checkbox
+    collections: tuple[str, ...] = ()
 
     @property
     def path(self) -> Path:
         return Path(self.folder).expanduser()
 
     def label(self) -> str:
-        return self.path.name or str(self.path)
+        return self.name or self.path.name or str(self.path)
 
 
 def parse_rules(text: str) -> list[str]:
@@ -102,23 +110,57 @@ def parse_rules(text: str) -> list[str]:
     return [ALL] if ALL in out else out
 
 
+def check_tag(name: str) -> str:
+    """The tag a mirror's checkbox sets by default: its name as a plain tag ("Trabajo" -> "trabajo")."""
+    return clean_tag(name.lower().replace(":", " ")) if name else ""
+
+
+def normalized(m: dict) -> dict:
+    """A mirror as settings keep it: {name, folder, everything, check, collections, tags}. Reads the
+    first form too ({folder, tags}: "*" was everything and the first plain tag acted as the check)."""
+    folder = str(m.get("folder") or "").strip()
+    tags = [str(t) for t in m.get("tags") or () if str(t).strip()]
+    name = str(m.get("name") or "").strip() or Path(folder).name
+    if "everything" in m or "check" in m or "collections" in m:
+        everything = bool(m.get("everything"))
+        check = clean_tag(str(m.get("check") or ""))
+        cols = [str(c) for c in m.get("collections") or () if str(c).strip()]
+    else:
+        everything = ALL in tags
+        plain = [t for t in tags if t != ALL and tag_category(fold_tag(t) + "x") is None]
+        check = clean_tag(plain[0]) if plain else ""
+        tags = [t for t in tags if t != ALL and fold_tag(t) != fold_tag(check)]
+        cols = []
+    tags = [t for t in tags if t != ALL]
+    return {"name": name, "folder": folder, "everything": everything, "check": "" if everything else check,
+            "collections": [] if everything else cols, "tags": [] if everything else tags}
+
+
 def configured(cfg) -> list[Mirror]:
-    """The mirrors in the settings that have a folder and at least one rule."""
+    """The mirrors in the settings that have a folder and something to take."""
     out = []
-    for m in cfg.mirrors:
-        folder = str(m.get("folder") or "").strip()
-        tags = tuple(str(t) for t in m.get("tags") or () if str(t).strip())
-        if folder and tags:
-            out.append(Mirror(folder, tags))
+    for raw in cfg.mirrors:
+        m = normalized(raw)
+        if m["folder"] and (m["everything"] or m["check"] or m["collections"] or m["tags"]):
+            out.append(Mirror(m["folder"], tuple(m["tags"]), m["name"], m["everything"], m["check"],
+                              tuple(m["collections"])))
     return out
 
 
-def matching_tag(rec: Recording, rules) -> str | None:
-    """Why the rules take the recording: the first of its own tags a rule selects, `*` for the rule
-    that takes everything, or None. A rule `client:Acme` selects that tag, `client:` every tag of
-    the category, any other rule the tag itself, compared without case or accents like search.
-    Tags people carry do not count: a meeting leaves only when the recording itself says so."""
-    for rule in rules:
+def matching_tag(rec: Recording, m: Mirror) -> str | None:
+    """Why the mirror takes the recording, or None: `*` when it takes everything, its check tag, the
+    recording's collection as `collection:<name>`, or the first of its own tags a rule selects (a
+    rule `client:Acme` selects that tag, `client:` every tag of the category), compared without case
+    or accents like search. Tags people carry do not count: a meeting leaves only when the recording
+    itself says so."""
+    if m.everything:
+        return ALL
+    if m.check and fold_tag(m.check) in {fold_tag(t) for t in rec.meta.tags}:
+        return m.check
+    col = rec.meta.collection
+    if col and fold_tag(col) in {fold_tag(c) for c in m.collections}:
+        return f"collection:{col}"
+    for rule in m.tags:
         if rule.strip() == ALL:
             return ALL
         r = fold_tag(rule.strip())
@@ -128,6 +170,29 @@ def matching_tag(rec: Recording, rules) -> str | None:
             if t == r or (whole_category and tag_category(t) and t.startswith(r)):
                 return tag
     return None
+
+
+def checked(rec: Recording, m: Mirror) -> bool:
+    """Whether the recording carries the mirror's check."""
+    return bool(m.check) and fold_tag(m.check) in {fold_tag(t) for t in rec.meta.tags}
+
+
+def set_checked(rec: Recording, m: Mirror, on: bool) -> None:
+    """Tick or untick the mirror's check on a recording. Unticking a copied recording leaves its copy:
+    a mirror is an archive."""
+    if not m.check or checked(rec, m) == on:
+        return
+    tags = list(rec.meta.tags)
+    rec.set_tags(tags + [m.check] if on else [t for t in tags if fold_tag(t) != fold_tag(m.check)])
+
+
+def reason(tag: str) -> str:
+    """Why a recording goes, for a sentence: "" for everything, else "(#tag)" or "(collection X)"."""
+    if tag == ALL:
+        return ""
+    if tag.startswith("collection:"):
+        return f" (collection {tag.split(':', 1)[1]})"
+    return f" (#{tag})"
 
 
 def ready(rec: Recording) -> bool:
@@ -352,7 +417,7 @@ def sync(lib: Library, mirrors: list[Mirror], ids=None, force: bool = False) -> 
 def _sync_one(lib: Library, m: Mirror, recs: list[Recording], entries: dict, force: bool) -> Result:
     res = Result(m.folder)
     res.error = check_folder(lib, m.path)
-    taken = [(r, tag) for r in recs if (tag := matching_tag(r, m.tags)) is not None]
+    taken = [(r, tag) for r in recs if (tag := matching_tag(r, m)) is not None]
     if res.error:
         for rec, tag in taken:
             if ready(rec):  # shown on each recording, also on those never copied
@@ -522,10 +587,10 @@ class Status:
         return (self._ledger["mirrors"].get(str(m.path)) or {}).get("recordings") or {}
 
     def of(self, rec: Recording, m: Mirror) -> State:
-        tag = matching_tag(rec, m.tags)
+        tag = matching_tag(rec, m)
         if tag is None:
             return State(OFF)
-        why = "" if tag == ALL else f" (#{tag})"
+        why = reason(tag)
         if not ready(rec):
             return State(WAITING, f"{m.label()}: goes once it is transcribed{why}.")
         entry = self._entries(m).get(rec.id)

@@ -71,8 +71,9 @@ _COMMENTS = {
     "export_sync": "Keep the exported notes up to date as recordings change (writes outside Echo's folder)",
     "export_timestamps": "Start exported paragraphs with their time",
     "export_audio": "Audio in exported notes: link (to Echo's file), copy, or none",
-    "mirrors": "Folders recordings are copied to: each with the tags that send a recording there "
-               "(\"client:\" = any tag of that category, \"*\" = every recording)",
+    "mirrors": "Folders recordings are copied to: everything = true for all of them, or the chosen ones: "
+               "ticked (check: the tag the checkbox sets), in collections, or with tags (\"client:\" = the "
+               "whole category)",
     "global_shortcuts": "Record and take quick notes with keys that work in any application",
     "dock_when_recording": "Swap the window for the small recording dock whenever a recording starts",
 }
@@ -116,16 +117,27 @@ def load(path: Path | None = None) -> tuple[Settings, str | None]:
     return s, None
 
 
+_MIRROR_KEYS = {"name": str, "folder": str, "everything": bool, "check": str, "collections": list, "tags": list}
+
+
 def _mirrors(value) -> list[dict] | None:
-    """`mirrors` as written: a list of tables with a string `folder` and a list of string `tags`."""
+    """`mirrors` as written: a list of tables, each with a string `folder` and optionally `name`,
+    `everything`, `check`, and lists of strings `collections` and `tags` (mirror.normalized reads them)."""
     if not isinstance(value, list):
         return None
     out = []
     for m in value:
-        if not (isinstance(m, dict) and isinstance(m.get("folder"), str) and isinstance(m.get("tags"), list)
-                and all(isinstance(t, str) for t in m["tags"])):
+        if not (isinstance(m, dict) and isinstance(m.get("folder"), str)):
             return None
-        out.append({"folder": m["folder"], "tags": list(m["tags"])})
+        kept = {}
+        for k, kind in _MIRROR_KEYS.items():
+            if k not in m:
+                continue
+            v = m[k]
+            if not isinstance(v, kind) or (kind is list and not all(isinstance(x, str) for x in v)):
+                return None
+            kept[k] = list(v) if kind is list else v
+        out.append(kept)
     return out
 
 
