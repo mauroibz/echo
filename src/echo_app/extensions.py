@@ -9,6 +9,7 @@ define any of these hooks, each called only where Echo already does that kind of
     bundle_parts(rec) -> [(key, label, heading, markdown)]   parts to choose for a recording's bundle
                                         (the mirror writes each as <key>.md)
     mirror_metadata(rec) -> dict        keys added to a mirrored recording's metadata.json
+    mirror_private(rec) -> {name: bytes | None}   the extension's files a mirror gets filtered, or not at all
     settings_pages() -> [(title, QWidget)]   Settings tabs; a page's apply() runs on OK
     window_class() -> type[MainWindow]  open this window instead (the first one returned wins)
     attach_window(window)               called once the window is built; it may call

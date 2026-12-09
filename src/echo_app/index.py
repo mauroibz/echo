@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS sets (
 class Index:
     def __init__(self, library: Library):
         self.library = library
-        self.path = library.data_dir / "library.sqlite"
+        self.path = library.index_path
         self.db = self._open()
 
     def _open(self) -> sqlite3.Connection:

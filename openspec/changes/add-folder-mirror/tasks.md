@@ -1,20 +1,29 @@
 # Tasks
 
-- [x] 1.1 `mirror.py`: rules, documents, metadata, the pass, removal, failures, the ledger, status; tests
-- [x] 1.2 Settings keys and the Mirror page in Settings (refuses a missing folder); test
+- [x] 1.1 `mirror.py`: rules, Echo's layout, documents, metadata, private files, sets, the archive
+      rule, failures, the ledger, status for several mirrors; tests
+- [x] 1.2 Settings `mirrors` (folder and tags per mirror) and the Mirrors page (refuses a missing
+      folder, a library that is not a mirror, its own); tests
 - [x] 1.3 The window: passes on change, at start, every 10 minutes and after Settings; the list's
-      icon and Details' section; test driving the real window offscreen, and a look at a screenshot
-- [x] 1.4 `echo-app mirror`; test
-- [x] 1.5 The `mirror_metadata` hook and Studio's event, action items (no private notes) and minutes; tests
-- [x] 1.6 Guide, design, README, changelog
-- [ ] 1.7 A real pass into the user's Google Drive replica (needs the user's machine)
+      icon and Details' lines; test driving the real window offscreen, and a look at a screenshot
+- [x] 1.4 Read-only over a mirror: `Library`, `fsutil.protect`, the index in the cache, the
+      window, Studio's jobs and calendar; tests (two libraries into one mirror, a window over it),
+      and a look at a screenshot
+- [x] 1.5 `echo-app mirror`; test
+- [x] 1.6 Hooks `mirror_metadata` and `mirror_private`; Studio's event, action items and minutes,
+      notes and Ask kept home; tests
+- [x] 1.7 Guide, design, sync, README, changelog
+- [ ] 1.8 Real passes into the user's homelab and work Drive replica from two computers (needs the
+      user's machines)
 
 ## Blocked
 
-- **1.7** needs the user's synced Drive folder. Set Settings → Mirror to the folder the Drive
-  client (or `rclone`) keeps in sync and a tag such as `exportar`; tag one transcribed meeting
-  with a summary. Look for: within seconds its folder appears with `audio.*`, `transcript.md`,
-  `transcript.json`, `summary.md`, `actions.md`, `metadata.json`; the Drive client uploads no
-  `.*.tmp` or `.audio.partial.*` file that stays on Drive; the list shows the share icon and
-  Details says "In the mirror since …"; removing the tag removes the folder from Drive; and the
-  receiving system reads `metadata.json` (its `files` hashes match the uploaded files).
+- **1.8** needs the user's desktop, laptop, homelab share and synced work folder. On each computer,
+  Settings → Mirrors: the homelab folder with `*`, the work folder with `exportar, client:` (or the
+  tags in use). Tag one transcribed meeting with a summary `exportar`. Look for: the homelab gets
+  `recordings/<id>/` for every transcribed recording of both computers; the work folder only the
+  tagged one, with `actions.json` carrying no private note and no `ask.json` or
+  `transcript.voices.json`; no `.*.tmp` file stays in either; the list shows the share icon and
+  Details a line per mirror; deleting a meeting on the laptop leaves it on the homelab; and an Echo
+  pointed at the homelab (Settings → Recordings folder, restart) lists both computers' meetings,
+  says "mirror, read only" and cannot edit them.

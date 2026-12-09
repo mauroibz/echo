@@ -605,6 +605,10 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
     # ---- startup work ----
     def _startup_tasks(self):
         lib = self.library
+        if lib.read_only:  # nothing to recover or resume in a mirror: it is only read
+            self.show_message("This is a mirror: its recordings are read here and changed where they were made.")
+            run_task(lambda: Index(lib).sync())
+            return
 
         def recover():
             importer.clean_staging(lib)
@@ -739,7 +743,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
             self.tray.show()
             self.a_record.setText("&Stop recording")
         else:
-            self.setWindowTitle(APP_NAME)
+            self.setWindowTitle(f"{APP_NAME} — mirror, read only" if self.library.read_only else APP_NAME)
             self.tray.setToolTip(APP_NAME)
             self.tray.setIcon(app_icon())
             self.tray.setVisible(not self.isVisible())
@@ -783,6 +787,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         self.a_part_up.setEnabled(part)
         self.a_part_down.setEnabled(part)
         self._update_selection_bar()
+        self._lock_read_only()
 
     # ---- selection ----
     def current(self) -> Recording | None:
@@ -887,7 +892,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         """Start recording from the current source as the Record button does, for an extension (one
         that records the meetings in a calendar). `title` names the recording. False when one is
         already being made or starting; the recording's id comes with `recorder_panel.started`."""
-        if self.recorder_panel.session is not None or self.recorder_panel._busy:
+        if self.recorder_panel.session is not None or self.recorder_panel._busy or self.library.read_only:
             return False
         self._next_title = title
         self.recorder_panel.start()
@@ -924,7 +929,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         if accepted:
             self.watcher.configure()
             self._mirror_configure()
-            self.mirror_now(announce=bool(self.model.mirror_cfg[0] and self.model.mirror_cfg[1]))
+            self.mirror_now(announce=bool(self.model.mirrors))
         if accepted and getattr(dlg, "data_changed", False):
             QMessageBox.information(self, "Recordings folder",
                                     "Echo will use the new folder the next time it starts. "

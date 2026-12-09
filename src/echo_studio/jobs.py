@@ -51,6 +51,8 @@ class Summarizer(QObject):
     def transcript_ready(self, rid: str) -> None:
         """A transcript was written: summarize it if the user wants that and it is not done yet."""
         cfg = config.load()
+        if self.library.read_only:
+            return  # a mirror's meetings are summarized on the computers that recorded them
         if not (cfg.enabled and cfg.auto_summarize) or self.state(rid):
             return
         rec = self.library.get(rid)

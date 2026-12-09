@@ -94,6 +94,9 @@ class SearchImportMixin:
 
     # ---- import ----
     def import_dialog(self):
+        if self.library.read_only:
+            self.show_message("This is a mirror: import on a computer that writes to it.")
+            return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Import audio or video", str(Path.home()),
             "Audio and video (" + " ".join(f"*{e}" for e in sorted(importer.EXTENSIONS)) + ");;All files (*)")
@@ -101,6 +104,9 @@ class SearchImportMixin:
             self.import_asking([Path(p) for p in paths])
 
     def import_paths(self, paths: list[Path], collection: str = ""):
+        if self.library.read_only:
+            self.show_message("This is a mirror: import on a computer that writes to it.")
+            return
         """Import files and folders, into `collection` when one is named."""
         if not paths:
             return

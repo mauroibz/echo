@@ -18,6 +18,7 @@ Layout of one recording folder::
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -30,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .fsutil import atomic_write_json, atomic_write_text, read_json
+from .fsutil import ReadOnlyError, atomic_write_json, atomic_write_text, read_json
 
 META = "meta.json"
 TAKES = "takes"
@@ -374,13 +375,39 @@ class Recording:
         self.update(markers=sorted(clean, key=lambda m: m["at"]))
 
 
+MIRROR_MARKER = "echo-mirror.json"  # mirror.MARKER: the folder is a mirror other Echos write
+
+
 class Library:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.recordings_dir = self.data_dir / "recordings"
-        self.recordings_dir.mkdir(parents=True, exist_ok=True)
+        # A mirror is written by the Echos that recorded its meetings: one opened here is read, never
+        # written (an edit would be lost at their next copy), and fsutil refuses writes inside it.
+        self.read_only = (self.data_dir / MIRROR_MARKER).is_file()
+        if self.read_only:
+            from .fsutil import protect
+
+            protect(self.data_dir)
+        else:
+            self.recordings_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def index_path(self) -> Path:
+        """The search index: in the data folder, or for a mirror in this computer's cache (a mirror is
+        not written, and several computers may read it)."""
+        if not self.read_only:
+            return self.data_dir / "library.sqlite"
+        from . import paths
+
+        tag = hashlib.sha256(str(self.data_dir.resolve()).encode()).hexdigest()[:12]
+        d = paths.cache_dir() / "mirrors" / tag
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "library.sqlite"
 
     def create(self, title: str, origin: str, **meta: Any) -> Recording:
+        if self.read_only:
+            raise ReadOnlyError("This is a mirror: recordings are made on the computers that write it.")
         now = datetime.now().astimezone()
         rid = new_id(now)
         folder = self.recordings_dir / rid
@@ -399,10 +426,12 @@ class Library:
 
     def all(self) -> list[Recording]:
         out = []
+        if not self.recordings_dir.is_dir():
+            return out
         for folder in sorted(self.recordings_dir.iterdir(), reverse=True):
             if folder.is_dir() and not folder.name.startswith("."):
                 rec = self.get(folder.name)
-                if rec is None and (folder / TAKES).is_dir():
+                if rec is None and (folder / TAKES).is_dir() and not self.read_only:
                     rec = self._salvage(folder)
                 if rec:
                     out.append(rec)
@@ -419,6 +448,8 @@ class Library:
     def delete(self, rec: Recording) -> Path | None:
         """Move the folder to the desktop trash, or to <data>/trash where there is none.
         Returns the new location when it is known."""
+        if self.read_only:
+            raise ReadOnlyError("This is a mirror: nothing in it is deleted from here.")
         if os.name != "nt" and sys.platform != "darwin":
             # Linux: the freedesktop trash, written here so the folders are resolved at call time.
             return move_to_trash(rec.folder, self.data_dir / "trash")

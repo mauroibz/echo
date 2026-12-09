@@ -68,7 +68,7 @@ class Meetings(QObject):
 
     def start(self):
         """Begin reading the calendar (now, then every few minutes) and watching for meetings."""
-        if not calendar.enabled():
+        if not calendar.enabled() or self.library.read_only:
             self._refresh_timer.stop()
             self._tick_timer.stop()
             self.changed.emit()
@@ -240,6 +240,8 @@ class Meetings(QObject):
     def transcribed(self, rid: str):
         """Before the summary: the recording's event (an imported one may match too) and the emails
         the calendar teaches about the people named in it."""
+        if self.library.read_only:
+            return
         rec = self.library.get(rid)
         if rec is None:
             return

@@ -1049,3 +1049,15 @@ def test_mirror_metadata_leaves_private_notes_out(tmp_path):
     item = meta["action_items"][0]
     assert item["owner"] == "Ana" and item["context"] == "para el jueves"
     assert "note" not in item and "solo para mí" not in json.dumps(meta, ensure_ascii=False)
+
+
+def test_mirror_private_strips_notes_and_ask(tmp_path):
+    import echo_studio
+
+    rec = _rec(Library(tmp_path / "data"))
+    assert echo_studio.mirror_private(rec) == {"ask.json": None}
+    actions.add(rec, "Reservar sala", owner="Ana", note="solo para mí")
+    out = echo_studio.mirror_private(rec)
+    items = json.loads(out["actions.json"])["items"]
+    assert items[0]["text"] == "Reservar sala" and items[0]["note"] == "" and out["ask.json"] is None
+    assert "solo para mí" not in out["actions.json"].decode()
