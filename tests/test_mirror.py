@@ -166,6 +166,41 @@ def test_a_copy_moved_out_of_the_mirror_stays_out_until_the_recording_changes(se
     assert mirror.sync(library, _all(dest))[0].written == [rec.id]
 
 
+def test_a_mirror_can_take_smaller_audio(setup):
+    """Echo's FLAC goes as Opus at 48 kb/s, meta.json names it, and an Echo reading the mirror plays it."""
+    import subprocess
+
+    from echo_app.audio import ffmpeg
+
+    library, dest = setup
+    rec = _rec(library)
+    rec.path("audio.opus").unlink()
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=20:a=0.1", "-ac", "2", "-ar", "48000",
+                    str(rec.path("audio.flac"))], check=True)
+    rec.update(audio="audio.flac")
+    small = [mirror.Mirror(str(dest), everything=True, audio=mirror.OPUS)]
+    assert mirror.sync(library, small)[0].written == [rec.id]
+    folder = dest / "recordings" / rec.id
+    assert not (folder / "audio.flac").exists()
+    assert (folder / "audio.opus").stat().st_size < rec.path("audio.flac").stat().st_size / 2
+    assert ffmpeg.probe(folder / "audio.opus").codec == "opus"
+    assert json.loads((folder / "meta.json").read_text())["audio"] == "audio.opus"
+    meta = json.loads((folder / "metadata.json").read_text())
+    assert meta["audio"] == "audio.opus" and meta["audio_compact"]["from"] == "audio.flac"
+    assert meta["files"]["audio.opus"]["sha256"] == hashlib.sha256((folder / "audio.opus").read_bytes()).hexdigest()
+    before = (folder / "audio.opus").stat().st_mtime_ns
+    assert mirror.sync(library, small)[0].written == []  # not encoded again
+    assert (folder / "audio.opus").stat().st_mtime_ns == before
+    assert library.get(rec.id).meta.audio == "audio.flac"  # the original stays as it was
+    # Back to the original: the FLAC goes and the Opus copy is removed.
+    assert mirror.sync(library, _all(dest))[0].written == [rec.id]
+    assert (folder / "audio.flac").is_file() and not (folder / "audio.opus").exists()
+    assert json.loads((folder / "meta.json").read_text())["audio"] == "audio.flac"
+    mirror.sync(library, small)
+    viewer = Library(dest)  # last: from here this process only reads the mirror
+    assert viewer.get(rec.id).audio_path == folder / "audio.opus"
+
+
 def test_two_computers_fill_one_mirror_that_echo_reads(tmp_path):
     desktop, laptop = Library(tmp_path / "desktop"), Library(tmp_path / "laptop")
     hub = tmp_path / "homelab"
@@ -320,12 +355,12 @@ def test_cli_sets_up_mirrors(setup, tmp_path, capsys):
     assert cli.main(["mirror", "--add", str(backup), "--all", "--name", "Homelab"]) == 0
     assert cli.main(["mirror", "--add", str(dest), "--check", "exportar"]) == 0
     assert cli.main(["mirror", "--add", str(dest) + "/", "--name", "Trabajo", "--check", "Trabajo",
-                     "--collections", "Entrevistas", "--tags", "#client:"]) == 0  # changed, kept once
+                     "--collections", "Entrevistas", "--tags", "#client:", "--audio", "opus"]) == 0  # changed, once
     assert "Trabajo" in capsys.readouterr().out
     assert settings.load()[0].mirrors == [
-        {"name": "Homelab", "folder": str(backup), "everything": True, "check": "", "collections": [], "tags": []},
+        {"name": "Homelab", "folder": str(backup), "everything": True, "check": "", "collections": [], "tags": [], "audio": "original"},
         {"name": "Trabajo", "folder": str(dest), "everything": False, "check": "trabajo",
-         "collections": ["Entrevistas"], "tags": ["client:"]}]
+         "collections": ["Entrevistas"], "tags": ["client:"], "audio": "opus"}]
     assert cli.main(["mirror"]) == 0 and (dest / "recordings" / rec.id / "metadata.json").is_file()
     assert (backup / "recordings" / rec.id / "metadata.json").is_file()
     capsys.readouterr()
@@ -358,12 +393,13 @@ def test_settings_page_backup_and_chosen(qapp, lib, tmp_path):
     assert page.use_check.isChecked() and page.check.isEnabled()
     page.check.setText("")  # left empty: the name's tag
     page.tags.setText("#client:")
+    page.opus.setChecked(True)
     dlg.accept()
     assert settings.load()[0].mirrors == [
         {"name": "homelab", "folder": str(tmp_path / "homelab"), "everything": True, "check": "",
-         "collections": [], "tags": []},
+         "collections": [], "tags": [], "audio": "original"},
         {"name": "Trabajo", "folder": str(tmp_path / "work"), "everything": False, "check": "trabajo",
-         "collections": [], "tags": ["client:"]}]
+         "collections": [], "tags": ["client:"], "audio": "opus"}]
     # Collections are offered by name; the first form of a mirror reads as a backup and a tick.
     page = MirrorPage([{"folder": str(tmp_path / "work"), "tags": ["exportar", "client:"]}], lib.data_dir,
                       ["Entrevistas", "Curso"])
@@ -371,7 +407,7 @@ def test_settings_page_backup_and_chosen(qapp, lib, tmp_path):
     page.collections.item(0).setCheckState(Qt.CheckState.Checked)
     page.use_check.setChecked(False)
     assert page.values()[0] | {} == {"name": "work", "folder": str(tmp_path / "work"), "everything": False,
-                                    "check": "", "collections": ["Entrevistas"], "tags": ["client:"]}
+                                    "check": "", "collections": ["Entrevistas"], "tags": ["client:"], "audio": "original"}
     page.tags.setText("")
     page.collections.item(0).setCheckState(Qt.CheckState.Unchecked)
     with pytest.raises(ValueError, match="say what"):

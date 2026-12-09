@@ -379,6 +379,13 @@ it changes (an edit, a new summary, a new title). **Nothing is ever removed from
 deleting a recording on your laptop to free space, or unticking it, leaves its copy where it is. To
 take a meeting out of a mirror, untick it and then delete its folder there by hand.
 
+**Smaller audio.** Echo records lossless FLAC, about 135 MB an hour of call. A mirror can take
+an Opus copy at 48 kb/s instead (Settings → Mirrors → Audio, or `--audio opus`): about 26 MB an hour,
+clear for speech and for transcribing. The copy is checked to last as long as the original, the
+mirror's `meta.json` and `metadata.json` name it (with `audio_compact` saying what it came from),
+and the FLAC stays on your computer. Imported audio (a Meet `.m4a`, a phone's `.opus`) is already
+compressed and goes as it is. A good fit for a work folder; keep a backup on the original.
+
 Some things stay on the computer that has them: your private notes on action items, Studio's Ask
 conversations, and voiceprints. Every file is renamed into place once complete and `metadata.json`
 is written last, so a sync client or a reader never sees half a meeting.
@@ -401,13 +408,14 @@ empty folder in its place, and it refuses a folder holding an Echo library that 
 lists every mirror with the state of each recording it takes. A script or an assistant can set
 mirrors up without the window: `echo-app mirror --add FOLDER --all` for a backup, or `--add FOLDER
 --name Trabajo --check trabajo --collections "Clientes" --tags "client:"` for chosen ones, and
-`--remove FOLDER` stops one; a running window takes the change at its next pass, within ten minutes.
+`--remove FOLDER` stops one (add `--audio opus` for smaller audio); a running window takes the change
+at its next pass, within ten minutes.
 
 A homelab can be any folder this computer reaches: a mounted NFS or SMB share, `sshfs`, or a
 Syncthing folder. For Google Drive, use a local folder that a Drive client uploads (on Linux,
 `rclone copy` or `rclone sync` from a timer, or a client such as Insync); leave out names that start
 with a dot, which are files still being written. Audio is the largest part: an hour of a recorded
-call is about 150 MB. To keep that space free, delete a recording's folder from the local mirror once
+call is about 135 MB as FLAC and 26 MB as Opus. To keep that space free, delete a recording's folder from the local mirror once
 it is uploaded, and upload with `rclone copy` so the deletion does not reach Drive: Echo does not
 write a removed copy back unless the recording changes (then the whole recording goes again), and
 `echo-app mirror --force` writes everything back.
@@ -442,7 +450,7 @@ echo-app unlink ID                a set id dissolves the set; a recording id tak
 echo-app export ID [--format txt|md|srt|vtt|json] [--out PATH]   (ID may be a set's)
 echo-app export --all FOLDER [--audio link|copy|none] [--timestamps]   Markdown notes for a vault
 echo-app mirror [--status] [--force] [--json]   copy recordings to the mirror folders whose tags they carry
-echo-app mirror --add FOLDER --all | [--name N] [--check TAG] [--collections A,B] [--tags RULES]
+echo-app mirror --add FOLDER --all | [--name N] [--check TAG] [--collections A,B] [--tags RULES] [--audio opus]
                                   set up a mirror: a backup, or the chosen ones (--remove FOLDER stops one)
 echo-app bundle ID... | --collection NAME [--parts transcript,summary,actions] [--timestamps] [--out FILE.zip|FILE.md]
                                   recordings (or sets) as Markdown for an assistant; printed without --out

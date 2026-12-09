@@ -23,6 +23,10 @@ someone removed from the mirror (an uploader that frees the local folder once th
 not written again until the recording changes; a mirror that lost its `echo-mirror.json` (a new
 disk) is filled again whole.
 
+A mirror can take a smaller audio file instead of the recording's own: lossless audio (Echo's FLAC)
+is re-encoded to Opus at 48 kb/s, checked to decode to the same length, and `meta.json` in the
+mirror names it, so an Echo reading the mirror plays and transcribes it. The original stays home.
+
 Some files stay home: those that exist only while recording or transcribing, voiceprints
 (`transcript.voices.json`), and what an extension marks private through
 `mirror_private(rec) -> {name: bytes or None}` (a filtered copy, or None to leave the file out).
@@ -60,6 +64,12 @@ LOCK = "mirror.lock"
 METADATA = "metadata.json"
 SCHEMA = 2  # metadata.json's layout; keys are only ever added
 ALL = "*"  # the rule that takes every recording
+ORIGINAL, OPUS = "original", "opus"  # a mirror's audio: the recording's own file, or a smaller copy
+# The smaller copy: Opus at 48 kb/s for the whole file (both tracks of a call), about 26 MB an hour
+# of call against 135 MB of FLAC (measured on a 33-minute two-track call: 75 MB -> 14 MB). Only
+# lossless audio is re-encoded; an imported file is already compressed and goes as it is.
+OPUS_BITRATE = "48k"
+LOSSLESS = {".flac", ".wav", ".wave"}
 # Files that exist only while a recording is made or transcribed: a copy would make the reading
 # Echo think work is pending.
 TRANSIENT = {"session.json", "status.json", "transcribe.requested", "transcribe.progress.json",
@@ -91,6 +101,7 @@ class Mirror:
     everything: bool = False
     check: str = ""  # the tag the checkbox sets; "" = no checkbox
     collections: tuple[str, ...] = ()
+    audio: str = ORIGINAL  # ORIGINAL or OPUS
 
     @property
     def path(self) -> Path:
@@ -116,7 +127,7 @@ def check_tag(name: str) -> str:
 
 
 def normalized(m: dict) -> dict:
-    """A mirror as settings keep it: {name, folder, everything, check, collections, tags}. Reads the
+    """A mirror as settings keep it: {name, folder, everything, check, collections, tags, audio}. Reads the
     first form too ({folder, tags}: "*" was everything and the first plain tag acted as the check)."""
     folder = str(m.get("folder") or "").strip()
     tags = [str(t) for t in m.get("tags") or () if str(t).strip()]
@@ -132,8 +143,9 @@ def normalized(m: dict) -> dict:
         tags = [t for t in tags if t != ALL and fold_tag(t) != fold_tag(check)]
         cols = []
     tags = [t for t in tags if t != ALL]
+    audio = OPUS if str(m.get("audio") or "") == OPUS else ORIGINAL
     return {"name": name, "folder": folder, "everything": everything, "check": "" if everything else check,
-            "collections": [] if everything else cols, "tags": [] if everything else tags}
+            "collections": [] if everything else cols, "tags": [] if everything else tags, "audio": audio}
 
 
 def configured(cfg) -> list[Mirror]:
@@ -143,7 +155,7 @@ def configured(cfg) -> list[Mirror]:
         m = normalized(raw)
         if m["folder"] and (m["everything"] or m["check"] or m["collections"] or m["tags"]):
             out.append(Mirror(m["folder"], tuple(m["tags"]), m["name"], m["everything"], m["check"],
-                              tuple(m["collections"])))
+                              tuple(m["collections"]), m["audio"]))
     return out
 
 
@@ -253,7 +265,8 @@ def own_files(rec: Recording) -> dict[str, Path | bytes]:
     return out
 
 
-def metadata(rec: Recording, tag: str, files: dict[str, dict]) -> dict:
+def metadata(rec: Recording, tag: str, files: dict[str, dict], audio: str | None = None,
+             compact_from: str | None = None) -> dict:
     """What a reader needs to file the meeting without Echo. Extensions add keys through
     `mirror_metadata(rec) -> dict` (Echo Studio: the calendar event and the action items); a key
     Echo uses is never replaced."""
@@ -278,12 +291,14 @@ def metadata(rec: Recording, tag: str, files: dict[str, dict]) -> dict:
         "speakers": speakers_of(rec),
         "tracks": rec.meta.tracks,
         "source": rec.meta.source,
-        "audio": rec.meta.audio or None,
+        "audio": audio or rec.meta.audio or None,
         "transcript_edited": rec.is_edited(),
         "device": device(),
         "files": files,
         "echo_version": __version__,
     }
+    if compact_from:
+        d["audio_compact"] = {"from": compact_from, "codec": "opus", "bitrate": OPUS_BITRATE}
     for extra in extensions.call("mirror_metadata", rec):
         if isinstance(extra, dict):
             for k, v in extra.items():
@@ -441,7 +456,8 @@ def _sync_one(lib: Library, m: Mirror, recs: list[Recording], entries: dict, for
         copied.add(rec.id)
         entry = entries.get(rec.id, {})
         folder = dest / "recordings" / rec.id
-        if not force and entry.get("stamp") == _stamp(rec) and entry.get("tag") == tag and not entry.get("error"):
+        if (not force and entry.get("stamp") == _stamp(rec) and entry.get("tag") == tag and not entry.get("error")
+                and entry.get("audio", ORIGINAL) == m.audio):
             if (folder / METADATA).is_file():
                 res.unchanged += 1
                 continue
@@ -454,7 +470,7 @@ def _sync_one(lib: Library, m: Mirror, recs: list[Recording], entries: dict, for
                 res.unchanged += 1
                 continue
         try:
-            changed = _write(rec, folder, tag, entry)
+            changed = _write(rec, folder, tag, entry, m.audio)
         except Exception as e:  # noqa: BLE001 - one recording's failure must not stop the others
             log.warning("mirror %s: %s failed: %s", dest, rec.id, e)
             entry["error"] = str(e) or type(e).__name__
@@ -496,7 +512,37 @@ def _save(lib: Library, ledger: dict) -> None:
         log.warning("mirror: could not save %s: %s", LEDGER, e)
 
 
-def _write(rec: Recording, folder: Path, tag: str, entry: dict) -> bool:
+def compact_name(rec: Recording, audio: str) -> str | None:
+    """The smaller copy's name when the mirror re-encodes this recording's audio, else None."""
+    src = rec.audio_path
+    if audio != OPUS or src is None or src.suffix.lower() not in LOSSLESS:
+        return None
+    return "audio.opus" if src.name != "audio.opus" else None
+
+
+def _encode_opus(src: Path, dest: Path) -> str:
+    """Encode `src` to Opus through a hidden temporary file renamed into place, after checking it
+    decodes to the same length; returns the copy's SHA-256."""
+    from .audio import ffmpeg
+
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        track = ffmpeg.probe(src).track
+        ffmpeg.extract_audio(src, track, tmp_path, ["-c:a", "libopus", "-b:a", OPUS_BITRATE, "-f", "opus"])
+        ffmpeg.verify_extraction(src, track, tmp_path, ffmpeg.ENCODE)
+        with open(tmp_path, "rb") as f:
+            os.fsync(f.fileno())
+        sha = _sha_file(tmp_path)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return sha
+
+
+def _write(rec: Recording, folder: Path, tag: str, entry: dict, audio: str = ORIGINAL) -> bool:
     """Write one recording's folder in a mirror; `entry` is updated in place. True when a file changed."""
     stamp = _stamp(rec)  # before reading, so a change made while copying shows as pending next time
     folder.mkdir(exist_ok=True)
@@ -505,6 +551,28 @@ def _write(rec: Recording, folder: Path, tag: str, entry: dict) -> bool:
     files: dict[str, dict] = {}
     now: dict = {}
     own = own_files(rec)
+    compact = compact_name(rec, audio)
+    if compact is not None:
+        # The lossless file stays home; its smaller copy goes, and meta.json points at it.
+        src = own.pop(rec.meta.audio, None)
+    if compact is not None and src is None:
+        compact = None  # no audio file to encode: the rest goes as it is
+    if compact is not None:
+        own.pop(compact, None)
+        st = src.stat()
+        old, target = known.get(compact), folder / compact
+        if old and old[:2] == [st.st_size, st.st_mtime_ns] and target.is_file():
+            sha = old[2]
+        else:
+            sha = _encode_opus(src, target)
+            changed = True
+        files[compact] = {"sha256": sha, "bytes": target.stat().st_size}
+        now[compact] = [st.st_size, st.st_mtime_ns, sha]
+        if META_FILE in own:
+            meta_src = own[META_FILE]
+            d = json.loads(meta_src if isinstance(meta_src, bytes) else meta_src.read_bytes())
+            d["audio"] = compact
+            own[META_FILE] = (json.dumps(d, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     # meta.json after the rest: an Echo reading the mirror lists a recording once it has meta.json.
     for name in sorted(own, key=lambda n: n == META_FILE):
         src, target = own[name], folder / name
@@ -539,7 +607,7 @@ def _write(rec: Recording, folder: Path, tag: str, entry: dict) -> bool:
         if name not in now:
             (folder / name).unlink(missing_ok=True)  # the recording no longer has it (an edit reverted)
             changed = True
-    meta = metadata(rec, tag, files)
+    meta = metadata(rec, tag, files, audio=compact, compact_from=rec.meta.audio if compact else None)
     try:
         prev = read_json(folder / METADATA)
         prev_synced = prev.pop("synced", None)
@@ -552,7 +620,7 @@ def _write(rec: Recording, folder: Path, tag: str, entry: dict) -> bool:
     else:
         meta["synced"] = prev_synced
     fsync_dir(folder)
-    entry.update(files=now, tag=tag, stamp=stamp, synced=meta["synced"], error=None)
+    entry.update(files=now, tag=tag, stamp=stamp, synced=meta["synced"], error=None, audio=audio)
     entry.pop("away", None)
     return changed
 

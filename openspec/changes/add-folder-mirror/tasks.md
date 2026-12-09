@@ -16,6 +16,8 @@
 - [x] 1.9 Backup or chosen recordings: a checkbox per mirror on each row, in Details and in the row
   menu; collections; the Settings page as a list and a form; `--add` with `--all`, `--check`,
   `--collections`; the first form still read; tests for each
+- [x] 1.10 Smaller audio per mirror: Opus 48 kb/s of lossless audio, checked by length, `meta.json`
+  pointing at it, encoded once; Settings checkbox and `--audio opus`; test
 - [ ] 1.8 Real passes into the user's homelab and work Drive replica from two computers (needs the
       user's machines)
 

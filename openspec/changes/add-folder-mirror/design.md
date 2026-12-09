@@ -39,6 +39,10 @@
   `meta.json`, syncs between computers and works from `echo-app tag`. Settings keeps the first form
   readable (`*` → backup, first plain tag → the tick). A backup marks a row only when it needs a look:
   on every row the mark would say nothing.
+- A mirror can take an Opus copy (48 kb/s) of lossless audio instead of the FLAC, to keep a work
+  Drive small (the user chose 48 kb/s over 32 after the size table: 26 against 14 MB an hour). The
+  original is never touched and stays lossless; Opus already exists as the import's encode, so no
+  dependency is added.
 - `echo-app mirror --add` takes `--all`, `--name`, `--check`, `--collections` and `--tags`, so an
   assistant sets up both kinds without the window.
 - A recording folder removed from the mirror whole, after it was copied, is not written back while

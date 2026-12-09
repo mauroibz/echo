@@ -805,6 +805,16 @@ does count), so a meeting never leaves because of who spoke in it. A recording g
 transcript is done. The first form of a mirror (`folder` and `tags` only) still reads: `*` was a
 backup, and the first plain tag acted as the tick.
 
+**Smaller audio.** A mirror with `audio = "opus"` gets lossless audio (Echo's own FLAC) as Opus at
+48 kb/s: on a 33-minute two-track call 75 MB became 14 MB. Recording stays lossless and verified
+bit for bit; only the copy that leaves is lossy, checked to decode to the same length (as an
+imported file that is re-encoded is), written under a temporary name and renamed. Both tracks of a
+call stay in their channels. The mirror's `meta.json` names `audio.opus`, so an Echo reading the
+mirror plays it, and `metadata.json` adds `audio_compact` (from, codec, bitrate). The ledger keeps the
+source FLAC's size and time against the copy's hash, so the encode runs once per recording.
+Switching a mirror between original and Opus rewrites its recordings: the file of the other kind
+is removed from the copy like any file the recording no longer has.
+
 **An archive.** Nothing is removed from a mirror for a recording that was deleted or lost its tag:
 a homelab is where meetings survive freeing space on a laptop, and a mirror written by several
 computers cannot tell a recording another one wrote from one this one forgot. Within a recording
