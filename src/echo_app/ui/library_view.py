@@ -395,7 +395,8 @@ class LibraryModel(QAbstractListModel):
 
     def collections(self) -> list[collections.Collection]:
         if self._collections is None:
-            self._collections = collections.group(self._all.values(), collections.icons(self.library))
+            self._collections = collections.group(self._all.values(), collections.icons(self.library),
+                                                  collections.made(self.library))
         return self._collections
 
     def forget_collections(self) -> None:
@@ -409,10 +410,22 @@ class LibraryModel(QAbstractListModel):
 
     def daily(self) -> int:
         """How many recordings are in no collection."""
-        return len(self._all) - sum(len(c.recordings) for c in self.collections())
+        return sum(1 for r in self._all.values() if not collections.clean(r.meta.collection))
 
     def _here(self, rid: str) -> bool:
-        return fold_tag(collections.clean(self._all[rid].meta.collection)) == self._collection
+        """In the open folder or in a folder inside it; with none open, in no folder."""
+        name = fold_tag(collections.clean(self._all[rid].meta.collection))
+        if not self._collection:
+            return not name
+        return name == self._collection or name.startswith(self._collection + collections.SEP)
+
+    def subfolder_of(self, rec: Recording) -> str:
+        """Where a recording is under the open folder ("Sales" in "Acme" for "Acme/Sales"); "" when it
+        is filed in the open folder itself, or none is open."""
+        name = collections.clean(rec.meta.collection)
+        if not self._collection or fold_tag(name) == self._collection:
+            return ""
+        return collections.SEP.join(collections.parts(name)[len(collections.parts(self._collection)):])
 
     def set_filter(self, ids: set[str] | None, snippets: dict[str, str] | None = None) -> None:
         """Show only `ids` (None: all); `snippets` are lines of matching speech per recording."""
@@ -561,14 +574,18 @@ class LibraryModel(QAbstractListModel):
         return len(self._all)
 
 
-def _tick_icon(state: mirror.State, ticked: bool) -> tuple[str, str]:
-    """(icon, color) for a row's checkbox: empty when the mirror does not take it, a ticked box when
-    it does because of the tick, a bare check when a collection or tag sends it; the color says
-    whether it is copied (foam), failed (amber) or still to go (muted)."""
+def _tick_icon(state: mirror.State, ticked: bool) -> tuple[str, str, float]:
+    """(icon, color, opacity) for a row's send toggle: a faint cloud when the mirror does not take the
+    recording (a click sends it), a cloud with a check once it is there, an arrow while it is still to
+    go, a warning when the copy failed. A recording a folder or a tag sends looks the same as a ticked
+    one: it goes either way."""
     if state.kind == mirror.OFF:
-        return "square-empty", "on_deep_muted"  # "square" is drawn filled (the stop button)
-    color = {mirror.SYNCED: "foam", mirror.FAILED: "amber"}.get(state.kind, "on_deep_muted")
-    return ("square-check" if ticked else "check"), color
+        return "cloud", "on_deep_muted", 0.45
+    if state.kind == mirror.FAILED:
+        return "cloud-alert", "amber", 1.0
+    if state.kind == mirror.SYNCED:
+        return "cloud-check", "foam", 1.0
+    return "cloud-upload", "foam", 0.85
 
 
 def _mirror_icon(state: mirror.State) -> tuple[str, str] | None:
@@ -714,8 +731,10 @@ class RowDelegate(QStyledItemDelegate):
             ticks = index.model().mirror_ticks(rec)
             boxes = self.mirror_boxes(option.rect, len(ticks))
             for (_m, state, on), box in zip(ticks, boxes):
-                name_, color_ = _tick_icon(state, on)
+                name_, color_, alpha = _tick_icon(state, on)
+                p.setOpacity(p.opacity() * alpha)
                 tinted_icon(name_, color_).paint(p, box.adjusted(1, 1, -1, -1))
+                p.setOpacity(p.opacity() / alpha)
             if boxes:
                 right_edge = boxes[-1].left() - 8
             mark = _mirror_icon(index.model().mirror_mark(rec))
@@ -734,6 +753,9 @@ class RowDelegate(QStyledItemDelegate):
             left = f"{fmt_when(max(r.meta.created for r in parts))} · {sets.summary(st_set, parts)}"
         else:
             bits = [fmt_when(rec.meta.created)]
+            below = index.model().subfolder_of(rec)
+            if below:  # an open folder shows what is in the folders inside it too: say which
+                bits.insert(0, below)
             if rec.meta.duration and not live:
                 bits.append(fmt_length(rec.meta.duration))
             if st is not None and st.people > 1:

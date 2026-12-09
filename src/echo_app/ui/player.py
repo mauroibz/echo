@@ -95,6 +95,7 @@ class PlayerPanel(QWidget):
         self.tags = TagEditor()
         self.tags.changed.connect(self._commit_tags)
         line.addWidget(self.tags, 1)
+        self.header_line = line  # the window adds a send toggle per work mirror, after the tags
         hl.addLayout(line)
 
         self.context = QLineEdit()

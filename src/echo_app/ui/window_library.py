@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QItemSelectionModel, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import APP_NAME, bundle, export, features, sets, transcription
+from .. import APP_NAME, bundle, carry, export, features, sets, transcription
 from ..library import READY, RECORDING, T_QUEUED, T_RUNNING, Recording
 from . import theme
 from .common import icon, run_task
@@ -81,6 +81,7 @@ class LibraryActionsMixin:
             self._extension_actions(m, recs, f"{len(recs)} recordings")
             self._collection_menu(m)
             self._mirror_menu(m, recs)
+            m.addAction(icon("laptop"), "Copy for another computer…", self.copy_out_selected)
             m.addAction("Icon…", self.pick_icon)
             m.addSeparator()
             m.addAction(icon("delete"), "Delete…", self.delete_selected)
@@ -130,6 +131,8 @@ class LibraryActionsMixin:
             m.addAction(icon("export"), "Export audio…", self.export_audio)
             m.addAction(icon("share"), "Bundle…", self.bundle_selected)
         m.addAction(icon("folder"), "Show in folder", self.show_in_folder)
+        if ready:
+            m.addAction(icon("laptop"), "Copy for another computer…", self.copy_out_selected)
         if rec.meta.state != RECORDING:
             self._collection_menu(m)
             self._mirror_menu(m, [rec])
@@ -385,6 +388,33 @@ class LibraryActionsMixin:
                 self.show_message(f"Saved {dest}: {what}.{rest}")
 
         run_task(go, on_done=done, on_error=lambda m: self.show_message(f"Bundle failed: {m}"))
+
+    def copy_out_selected(self):
+        """Write the selected recordings to a folder the user picks, each as `<id>/` the way a mirror
+        holds it, to carry to another computer's Echo (or into a mirror's recordings/ folder)."""
+        recs = [r for r in self._selected_recordings() if r.meta.state == READY]
+        if not recs:
+            self.show_message("Select a finished recording to copy.")
+            return
+        start = Path.home() / "Downloads"
+        dest = QFileDialog.getExistingDirectory(self, "Copy for another computer: choose where",
+                                                str(start if start.is_dir() else Path.home()))
+        if not dest:
+            return
+        self.transcript.save()
+        what = f"“{recs[0].meta.title}”" if len(recs) == 1 else f"{len(recs)} recordings"
+        self.show_message(f"Copying {what}…")
+
+        def work():
+            return [carry.copy_out(r, Path(dest)) for r in recs]
+
+        def done(folders):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest)))
+            self.show_message(f"Copied {what} to {dest}, in {'a folder' if len(folders) == 1 else 'folders'} "
+                              "named by date. On the other computer, drop it on Echo (as a folder or a .zip).",
+                              15_000)
+
+        run_task(work, on_done=done, on_error=lambda msg: self.show_message(f"Could not copy {what}: {msg}"))
 
     def show_in_folder(self):
         rec = self.current()

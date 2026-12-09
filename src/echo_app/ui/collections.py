@@ -1,13 +1,14 @@
-"""Collections in the sidebar: the rows that open one, and the question asked when a batch is dropped."""
+"""Folders (collections) in the sidebar: the rows that open one, nested; dragging recordings and
+folders onto them; and the question asked when a batch is dropped."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout,
-                               QScrollArea, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QDrag, QFont, QPainter
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QDialog, QDialogButtonBox, QFrame,
+                               QGridLayout, QHBoxLayout, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import collections
 from . import theme
@@ -16,7 +17,9 @@ from .dialogs import FittedDialog, _dim, _heading
 from .library_view import LibraryModel
 
 ROW_H = 32
-ROWS_SHOWN = 6  # more than this scroll: the list of recordings keeps most of the sidebar
+ROWS_SHOWN = 7  # more than this scroll: the list of recordings keeps most of the sidebar
+INDENT = 16  # a folder inside another sits this much further in
+FOLDER_MIME = "application/x-echo-folder"  # a folder dragged onto another one, to go inside it
 
 
 class CollectionRow(QAbstractButton):
@@ -25,14 +28,17 @@ class CollectionRow(QAbstractButton):
 
     files_dropped = Signal(object, list)  # name, [Path]
     recordings_dropped = Signal(object, list)  # name, [recording or set id]
-    menu_requested = Signal(str, object)  # name, global position
+    folder_dropped = Signal(object, str)  # where (None: the top), the folder dragged there
+    menu_requested = Signal(object, object)  # name (None: Recordings), global position
 
     def __init__(self, name: str | None, parent=None):
         super().__init__(parent)
         self.name = name
         self.icon = ""  # the user's symbol for it ("hospital:coral"), in place of the folder
+        self.sent = ""  # the mirrors that take it, for its tooltip; a cloud shows when there are some
         self.count, self.done = 0, 0
         self._over = False
+        self._press = None
         self.setCheckable(True)
         self.setAutoExclusive(True)
         self.setFixedHeight(ROW_H)
@@ -42,17 +48,25 @@ class CollectionRow(QAbstractButton):
         self.set_counts(0, 0)
 
     def title(self) -> str:
-        return "Recordings" if self.name is None else self.name
+        return "Recordings" if self.name is None else collections.leaf(self.name)
+
+    def depth(self) -> int:
+        return 0 if self.name is None else len(collections.parts(self.name)) - 1
 
     def set_counts(self, count: int, done: int):
         self.count, self.done = count, done
-        self.setAccessibleName(f"{self.title()}, {count}")
+        self.setAccessibleName(f"{self.name or self.title()}, {count}")
         if self.name is None:
-            self.setToolTip("Your day-to-day recordings: everything not filed in a collection")
+            tip = "Your day-to-day recordings: everything not filed in a folder"
         elif done < count:
-            self.setToolTip(f"{self.name}: {done} of {count} transcribed")
+            tip = f"{self.name}: {done} of {count} transcribed"
         else:
-            self.setToolTip(f"{self.name}: {count} recording{'s' if count != 1 else ''}")
+            tip = f"{self.name}: {count} recording{'s' if count != 1 else ''}"
+        if self.sent:
+            tip += f"\nGoes to {self.sent}, with the folders inside it"
+        if self.name is not None:
+            tip += "\nDrag it onto another folder to put it inside"
+        self.setToolTip(tip)
         self.update()
 
     def badge(self) -> str:
@@ -79,20 +93,25 @@ class CollectionRow(QAbstractButton):
             p.drawRoundedRect(r, 8, 8)
         role = "foam" if self.isChecked() else "on_deep"
         name, color = collections.icon_parts(self.icon)
+        x = 10 + INDENT * self.depth()
         icon(name or ("audio-lines" if self.name is None else "folder"), color or role).paint(
-            p, 10, (self.height() - 16) // 2, 16, 16)
+            p, x, (self.height() - 16) // 2, 16, 16)
         badge = self.badge()
         f = theme.display_font(0.85, QFont.Weight.DemiBold, tabular=True)
         p.setFont(f)
         bw = p.fontMetrics().horizontalAdvance(badge)
         p.setPen(theme.color("on_deep_muted"))
         p.drawText(QRectF(self.width() - bw - 12, 0, bw, self.height()), Qt.AlignmentFlag.AlignVCenter, badge)
+        right = self.width() - bw - 22
+        if self.sent:  # the same cloud as on a recording's row: what is in here goes to work
+            icon("cloud-check", "foam").paint(p, right - 14, (self.height() - 14) // 2, 14, 14)
+            right -= 20
         f = theme.display_font(0.95, QFont.Weight.Bold if self.isChecked() else QFont.Weight.DemiBold)
         p.setFont(f)
         p.setPen(theme.color(role))
-        room = self.width() - 34 - bw - 22
+        room = right - (x + 24)
         text = p.fontMetrics().elidedText(self.title(), Qt.TextElideMode.ElideRight, max(room, 20))
-        p.drawText(QRectF(34, 0, room, self.height()), Qt.AlignmentFlag.AlignVCenter, text)
+        p.drawText(QRectF(x + 24, 0, max(room, 20), self.height()), Qt.AlignmentFlag.AlignVCenter, text)
 
     def enterEvent(self, e):
         self.update()
@@ -101,16 +120,45 @@ class CollectionRow(QAbstractButton):
         self.update()
 
     def contextMenuEvent(self, e):
-        if self.name is not None:
-            self.menu_requested.emit(self.name, e.globalPos())
+        self.menu_requested.emit(self.name, e.globalPos())
+
+    # ---- a folder dragged onto another one goes inside it ----
+    def mousePressEvent(self, e):
+        self._press = e.position().toPoint() if e.button() == Qt.MouseButton.LeftButton else None
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if (self.name is not None and self._press is not None and e.buttons() & Qt.MouseButton.LeftButton
+                and (e.position().toPoint() - self._press).manhattanLength() >= QApplication.startDragDistance()):
+            self._press = None
+            self.setDown(False)
+            md = QMimeData()
+            md.setData(FOLDER_MIME, self.name.encode())
+            drag = QDrag(self)
+            drag.setMimeData(md)
+            drag.exec(Qt.DropAction.MoveAction)
+            return
+        super().mouseMoveEvent(e)
+
+    def _takes_folder(self, dragged: str) -> bool:
+        """A folder goes inside this one, or to the top on Recordings; not inside itself, and not
+        where it already is."""
+        if self.name is None:
+            return collections.parent(dragged) != ""
+        return not collections.within(self.name, dragged) and not collections.same(collections.parent(dragged),
+                                                                                       self.name)
 
     # ---- drops: files to import here, recordings to file here ----
     def dragEnterEvent(self, e):
         md = e.mimeData()
-        if md.hasUrls() or md.hasFormat(LibraryModel.MIME):
-            e.acceptProposedAction()
-            self._over = True
-            self.update()
+        if md.hasFormat(FOLDER_MIME):
+            if not self._takes_folder(bytes(md.data(FOLDER_MIME)).decode()):
+                return
+        elif not (md.hasUrls() or md.hasFormat(LibraryModel.MIME)):
+            return
+        e.acceptProposedAction()
+        self._over = True
+        self.update()
 
     def dragLeaveEvent(self, e):
         self._over = False
@@ -120,7 +168,12 @@ class CollectionRow(QAbstractButton):
         self._over = False
         self.update()
         md = e.mimeData()
-        if md.hasFormat(LibraryModel.MIME):
+        if md.hasFormat(FOLDER_MIME):
+            dragged = bytes(md.data(FOLDER_MIME)).decode()
+            if self._takes_folder(dragged):
+                e.acceptProposedAction()
+                self.folder_dropped.emit(self.name, dragged)
+        elif md.hasFormat(LibraryModel.MIME):
             ids = [i for i in bytes(md.data(LibraryModel.MIME)).decode().split("\n") if i]
             e.acceptProposedAction()
             self.recordings_dropped.emit(self.name, ids)
@@ -132,13 +185,15 @@ class CollectionRow(QAbstractButton):
 
 
 class CollectionBar(QWidget):
-    """Where to look, above the list: Recordings (the day to day) and each collection. Hidden
-    until there is a collection, so a library without any looks as it always did."""
+    """Where to look, above the list: Recordings (the day to day) and each folder, a folder inside
+    another indented under it. Hidden until there is a folder, so a library without any looks as it
+    always did."""
 
     opened = Signal(object)  # a collection's name, or None for the day-to-day recordings
     files_dropped = Signal(object, list)
     recordings_dropped = Signal(object, list)
-    menu_requested = Signal(str, object)
+    folder_dropped = Signal(object, str)
+    menu_requested = Signal(object, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -164,8 +219,9 @@ class CollectionBar(QWidget):
         return next((r for r in self.rows if (r.name is None) == (name is None)
                      and (name is None or collections.same(r.name, name))), None)
 
-    def set_items(self, daily: int, items: list[collections.Collection]):
-        """The day-to-day count and the collections; rows are rebuilt only when the names change."""
+    def set_items(self, daily: int, items: list[collections.Collection], sent=None):
+        """The day-to-day count and the folders; rows are rebuilt only when the names change.
+        `sent(name)` names the mirrors a folder goes to ("" for none)."""
         names = [None, *(c.name for c in items)]
         if names != [r.name for r in self.rows]:
             for r in self.rows:
@@ -177,6 +233,7 @@ class CollectionBar(QWidget):
                 r.clicked.connect(lambda _c=False, n=name: self.opened.emit(n))
                 r.files_dropped.connect(self.files_dropped)
                 r.recordings_dropped.connect(self.recordings_dropped)
+                r.folder_dropped.connect(self.folder_dropped)
                 r.menu_requested.connect(self.menu_requested)
                 self.rows_lay.addWidget(r)
                 self.rows.append(r)
@@ -185,6 +242,7 @@ class CollectionBar(QWidget):
         self.rows[0].set_counts(daily, daily)
         for r, c in zip(self.rows[1:], items):
             r.icon = c.icon
+            r.sent = sent(c.name) if sent is not None else ""
             r.set_counts(len(c.recordings), c.transcribed)
         self.setVisible(bool(items))
 
@@ -301,20 +359,20 @@ class CollectionDialog(FittedDialog):
         self.name = ""
         lay = QVBoxLayout(self)
         lay.addWidget(_heading(f"Import {n} files"))
-        lay.addWidget(_dim("A collection keeps a batch together and out of your day-to-day list: it shows in the "
+        lay.addWidget(_dim("A folder keeps a batch together and out of your day-to-day list: it shows in the "
                            "sidebar and opens when you click it. Search finds its recordings like any other."))
         self.combo = QComboBox()
         self.combo.setEditable(True)
         self.combo.addItems(names)
         self.combo.setCurrentText(suggestion)
-        self.combo.lineEdit().setPlaceholderText("Name a new collection, or choose one")
-        self.combo.setAccessibleName("Collection")
+        self.combo.lineEdit().setPlaceholderText("Name a new folder (Agency/Acme for one inside another), or choose one")
+        self.combo.setAccessibleName("Folder")
         lay.addWidget(self.combo)
         lay.addSpacing(8)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.plain_btn = bb.addButton("Just import", QDialogButtonBox.ButtonRole.ActionRole)
         self.plain_btn.clicked.connect(lambda: self._finish(""))
-        self.file_btn = bb.addButton("Import into collection", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.file_btn = bb.addButton("Import into folder", QDialogButtonBox.ButtonRole.AcceptRole)
         self.file_btn.setIcon(icon("folder", "on_accent"))
         theme.set_role(self.file_btn, primary=True)
         self.file_btn.setDefault(True)

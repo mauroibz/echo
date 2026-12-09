@@ -464,10 +464,10 @@ class WatchedFoldersPage(QWidget):
         row.addWidget(self.remove)
         row.addStretch(1)
         lay.addLayout(row)
-        self.subfolders = QCheckBox("A subfolder is a collection: import its files into a collection of its name")
+        self.subfolders = QCheckBox("A subfolder is a folder in Echo: import its files into a folder of its name")
         self.subfolders.setChecked(subfolders)
         self.subfolders.setToolTip("Make a folder inside a watched one, drop a batch into it, and it shows as a "
-                                   "collection in the sidebar, apart from your day-to-day recordings. Only folders "
+                                   "folder in the sidebar, apart from your day-to-day recordings. Only folders "
                                    "directly inside; without this, subfolders are not looked at.")
         lay.addWidget(self.subfolders)
 
@@ -547,7 +547,7 @@ class ExportLibraryDialog(FittedDialog):
 
 class MirrorPage(QWidget):
     """Mirrors: folders recordings are copied to in Echo's own layout. Each takes every recording (a
-    backup) or the chosen ones: ticked in the list, in some collections, or with some tags."""
+    backup) or the chosen ones: ticked in the list, in some folders, or with some tags."""
 
     def __init__(self, mirrors: list[dict], data_dir: Path, collection_names=(), parent=None):
         from .. import mirror
@@ -560,7 +560,7 @@ class MirrorPage(QWidget):
         lay = QVBoxLayout(self)
         lay.addWidget(_dim("Recordings are copied as Echo keeps them, with the transcript, the minutes and a "
                            "metadata.json for other systems. A backup takes every recording; a work folder takes "
-                           "the ones you tick in the list, or those in a collection or with a tag. Several "
+                           "the ones you switch on in the list (the cloud), or those in a folder or with a tag. Several "
                            "computers can copy into one folder, and Echo can open it to read them all. Nothing "
                            "is ever removed from a mirror."))
         self.list = QListWidget()
@@ -596,7 +596,7 @@ class MirrorPage(QWidget):
         self.chosen.toggled.connect(self._enable)
         f.addRow("Copies", self.everything)
         f.addRow("", self.chosen)
-        self.use_check = QCheckBox("Those I tick in the list (a checkbox on each recording)")
+        self.use_check = QCheckBox("Those I switch on in the list (a cloud on each recording)")
         self.use_check.toggled.connect(self._enable)
         f.addRow("", self.use_check)
         self.check = QLineEdit()
@@ -605,7 +605,7 @@ class MirrorPage(QWidget):
         f.addRow("Tag it sets", self.check)
         self.collections = QListWidget()
         self.collections.setMaximumHeight(90)
-        f.addRow("Those in", self.collections)
+        f.addRow("In folders", self.collections)
         self.tags = QLineEdit()
         self.tags.setPlaceholderText("client:, exportar")
         self.tags.setToolTip("Separate tags with commas; client: takes every tag of that category. Tags compare "
@@ -650,7 +650,7 @@ class MirrorPage(QWidget):
             item.setCheckState(Qt.CheckState.Checked if n in m["collections"] else Qt.CheckState.Unchecked)
             self.collections.addItem(item)
         if not names:
-            item = QListWidgetItem("No collections yet")
+            item = QListWidgetItem("No folders yet")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.collections.addItem(item)
         self.tags.setText(", ".join(m["tags"]))
@@ -722,7 +722,7 @@ class MirrorPage(QWidget):
                 continue
             if not (m["everything"] or m["check"] or m["collections"] or m["tags"]):
                 raise ValueError(f"say what {m['name']} copies: every recording, or the ones you tick, "
-                                 "a collection or a tag")
+                                 "a folder or a tag")
             why = mirror.check_folder(_Probe(self.data_dir), Path(m["folder"]))
             if why:
                 raise ValueError(why)

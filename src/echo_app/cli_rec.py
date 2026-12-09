@@ -337,7 +337,8 @@ def register(sub) -> None:
     s = sub.add_parser("finalize", help="retry saving a recording whose raw audio was kept")
     s.add_argument("id")
     s.set_defaults(func=cmd_finalize)
-    s = sub.add_parser("import", help="import audio or video files, or folders (a video gives its sound)")
+    s = sub.add_parser("import", help="import audio or video files, or folders (a video gives its sound); a "
+                                      "recording another Echo copied out (copy-out), as a folder or .zip, comes in whole")
     s.add_argument("paths", nargs="*")
     s.add_argument("--no-transcribe", action="store_true", help="do not queue transcription")
     s.add_argument("--collection", metavar="NAME", help="file what is imported in this collection (made if new), "

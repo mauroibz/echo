@@ -11,6 +11,7 @@ from .. import export
 from ..library import RECORDING
 from ..mirror import OFF
 from . import theme
+from .common import icon
 
 
 class DetailsPanel(QScrollArea):
@@ -51,6 +52,7 @@ class DetailsPanel(QScrollArea):
         self.mirror_ticks = None  # Recording -> [(Mirror, State, ticked)], one per mirror with a checkbox
         self.set_ticked = None  # (Recording, Mirror, bool) -> None
         self.open_folder = None  # Path -> None
+        self.after_refresh = None  # () -> None: the window's own pieces that follow the recording shown
         self.mirror = QWidget()
         ml = QVBoxLayout(self.mirror)
         ml.setContentsMargins(0, 0, 0, 0)
@@ -106,6 +108,8 @@ class DetailsPanel(QScrollArea):
         """Follow what the player shows: its markers, and which sections have anything."""
         self._show_markers(self.player.wave.markers if self.player.wave.isEnabled() else [])
         self._show_mirror()
+        if self.after_refresh is not None:
+            self.after_refresh()
         tp = self.transcript
         for sec, w, textual in self.sections:
             empty = textual and not w.text().strip()
@@ -130,6 +134,7 @@ class DetailsPanel(QScrollArea):
         """A checkbox per mirror that takes the recordings you tick: "Send to Trabajo"."""
         while len(self._boxes) < len(ticks):
             box = QCheckBox()
+            box.setIcon(icon("cloud-upload", "foam"))
             box.setCursor(Qt.CursorShape.PointingHandCursor)
             box.clicked.connect(lambda on, k=len(self._boxes): self._tick(k, on))
             self._box_layout.addWidget(box)
