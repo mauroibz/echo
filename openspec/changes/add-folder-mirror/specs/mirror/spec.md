@@ -41,7 +41,13 @@ recordings, so the mirror holds the recordings of all of them.
 A copied recording that changes SHALL be copied again, only the files that differ, and files it no
 longer has SHALL be removed from its copy. A recording that is deleted, loses its tag or no longer
 matches a rule SHALL stay in the mirror. A recording that could not be copied SHALL keep its reason
-and be retried.
+and be retried. A recording whose folder was removed from the mirror after it was copied SHALL not
+be written again until it changes, unless the mirror lost its `echo-mirror.json` or the pass is
+forced.
+
+#### Scenario: Freeing the local folder an uploader reads
+- **WHEN** an uploader copies the mirror to Drive and the user deletes a recording's folder from the local mirror
+- **THEN** the next pass leaves it out, Details says the copy was moved out, and an edit to the recording copies it again whole
 
 #### Scenario: Freeing space on a laptop
 - **WHEN** the user deletes a meeting on the laptop after it was copied to the homelab

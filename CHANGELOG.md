@@ -13,7 +13,8 @@ tag.
   meeting, a work server with the tagged ones), nothing is removed from it, and each recording
   also gets `transcript.md`, the minutes and a `metadata.json` for other systems. An Echo pointed
   at a mirror reads it all, read-only. The list and Details show what is copied;
-  `echo-app mirror` runs a pass from a timer.
+  `echo-app mirror` runs a pass from a timer. A copy deleted from the mirror (after an uploader
+  took it) is not written back unless the recording changes.
 
 ## 1.9.0 - 2026-12-03
 

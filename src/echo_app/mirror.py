@@ -17,7 +17,10 @@ Several Echos (a desktop and a laptop) can write to one mirror: ids are unique a
 each Echo writes only its own recordings, so a homelab gathers everything and a work server gathers
 what each machine chose. Nothing is removed from a mirror because a recording was deleted or lost
 its tag: a mirror is an archive. Within a recording that is still mirrored, a file it no longer has
-(an edit reverted) does go, so the copy reads as the recording does.
+(an edit reverted) does go, so the copy reads as the recording does. The other way round, a copy
+someone removed from the mirror (an uploader that frees the local folder once the cloud has it) is
+not written again until the recording changes; a mirror that lost its `echo-mirror.json` (a new
+disk) is filled again whole.
 
 Some files stay home: those that exist only while recording or transcribing, voiceprints
 (`transcript.voices.json`), and what an extension marks private through
@@ -356,8 +359,9 @@ def _sync_one(lib: Library, m: Mirror, recs: list[Recording], entries: dict, for
                 entries.setdefault(rec.id, {"tag": tag})["error"] = res.error
         return res
     dest = m.path
+    fresh = not is_mirror(dest)
     try:
-        if not is_mirror(dest):
+        if fresh:
             atomic_write_json(dest / MARKER, {"format": 1, "layout": "an Echo data folder written by Echo's mirror",
                                               "read": "recordings/<id>/metadata.json lists each recording's files"})
         (dest / "recordings").mkdir(exist_ok=True)
@@ -372,10 +376,18 @@ def _sync_one(lib: Library, m: Mirror, recs: list[Recording], entries: dict, for
         copied.add(rec.id)
         entry = entries.get(rec.id, {})
         folder = dest / "recordings" / rec.id
-        if (not force and entry.get("stamp") == _stamp(rec) and entry.get("tag") == tag
-                and not entry.get("error") and (folder / METADATA).is_file()):
-            res.unchanged += 1
-            continue
+        if not force and entry.get("stamp") == _stamp(rec) and entry.get("tag") == tag and not entry.get("error"):
+            if (folder / METADATA).is_file():
+                res.unchanged += 1
+                continue
+            if not fresh and not folder.exists():
+                # Its copy was taken away whole after it was written, by the user or by an uploader
+                # that empties the folder once the cloud has the recording; writing it back would
+                # undo that every pass. A half-removed copy (folder there, metadata.json gone) is
+                # repaired below.
+                entry["away"] = True
+                res.unchanged += 1
+                continue
         try:
             changed = _write(rec, folder, tag, entry)
         except Exception as e:  # noqa: BLE001 - one recording's failure must not stop the others
@@ -476,6 +488,7 @@ def _write(rec: Recording, folder: Path, tag: str, entry: dict) -> bool:
         meta["synced"] = prev_synced
     fsync_dir(folder)
     entry.update(files=now, tag=tag, stamp=stamp, synced=meta["synced"], error=None)
+    entry.pop("away", None)
     return changed
 
 
@@ -523,6 +536,9 @@ class Status:
             return State(FAILED, f"{m.label()}: could not be copied: {entry['error']}. Echo tries again.", folder)
         if entry.get("stamp") != _stamp(rec) or entry.get("tag") != tag:
             return State(PENDING, f"{m.label()}: changed since it was copied; copying again…", folder)
+        if entry.get("away"):
+            return State(SYNCED, f"{m.label()}: copied {_when(entry.get('synced'))}{why}; the copy has since "
+                                 "been moved out of the folder, and goes again if the recording changes.")
         return State(SYNCED, f"{m.label()}: copied {_when(entry.get('synced'))}{why}.", folder)
 
     def all_of(self, rec: Recording, mirrors: list[Mirror]) -> list[State]:
