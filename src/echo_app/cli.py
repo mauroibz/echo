@@ -163,6 +163,8 @@ def _cmd_mirror(args) -> int:
     if lib.read_only:
         print("This recordings folder is a mirror: the computers that write it copy into it.", file=sys.stderr)
         return 2
+    if args.add or args.remove:
+        return _mirror_setup(args, cfg, lib)
     if not mirrors:
         print("No mirror is set up: add a folder and its tags in Settings, Mirrors "
               "(or mirrors in settings.toml).", file=sys.stderr)
@@ -191,6 +193,42 @@ def _cmd_mirror(args) -> int:
             for rid, why in r.failed.items():
                 print(f"  {rid}: {why}", file=sys.stderr)
     return 1 if any(r.error or r.failed for r in results) else 0
+
+
+def _mirror_setup(args, cfg, lib) -> int:
+    """Add (or retag) and remove mirrors in settings.toml, as Settings, Mirrors does; no pass."""
+    from pathlib import Path
+
+    from . import mirror
+    from .settings import save
+
+    def same(a: str, b: Path) -> bool:
+        return Path(a).expanduser().absolute() == b
+
+    if args.add:
+        folder = Path(args.add).expanduser().absolute()
+        tags = mirror.parse_rules(args.tags or "")
+        if not tags:
+            print("give --tags: the tags that send a recording there (\"exportar, client:\"), or * for every "
+                  "recording", file=sys.stderr)
+            return 2
+        why = mirror.check_folder(lib, folder)
+        if why:
+            print(f"{folder}: {why}", file=sys.stderr)
+            return 2
+        cfg.mirrors = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)]
+        cfg.mirrors.append({"folder": str(folder), "tags": tags})
+        print(f"Mirror {folder}: {', '.join(tags)}")
+    else:
+        folder = Path(args.remove).expanduser().absolute()
+        kept = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)]
+        if len(kept) == len(cfg.mirrors):
+            print(f"No mirror is set up at {folder}.", file=sys.stderr)
+            return 2
+        cfg.mirrors = kept
+        print(f"Mirror {folder} removed; what it holds stays.")
+    save(cfg)
+    return 0
 
 
 def _cmd_export(args) -> int:
@@ -448,13 +486,20 @@ def build_parser() -> argparse.ArgumentParser:
                        formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog="""The window keeps the mirror up to date while it runs; this does one pass, for a
 timer or when the window is closed. Nothing is removed from a mirror. Exit status: 0 done, 1 a recording
-or a folder failed, 2 no mirror set up.
+or a folder failed, 2 no mirror set up (or a mirror that cannot be added). A running window takes an added
+or removed mirror at its next pass over the library (within ten minutes).
 
   echo-app mirror                  one pass
-  echo-app mirror --status --json  each mirror and the state of every recording it takes, writing nothing""")
+  echo-app mirror --status --json  each mirror and the state of every recording it takes, writing nothing
+  echo-app mirror --add ~/Mirrors/work --tags "exportar, client:"   set up a mirror (or change its tags)
+  echo-app mirror --remove ~/Mirrors/work                          stop copying there""")
     s.add_argument("--status", action="store_true", help="only report, write nothing")
     s.add_argument("--force", action="store_true", help="read every recording again, even unchanged ones")
     s.add_argument("--json", action="store_true", help="each mirror, the pass and every recording it takes as JSON")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--add", metavar="FOLDER", help="set up a mirror in that folder (it must exist), with --tags")
+    g.add_argument("--remove", metavar="FOLDER", help="stop copying to that folder; its contents stay")
+    s.add_argument("--tags", metavar="RULES", help='with --add: "exportar, client:" or * for every recording')
     s.set_defaults(func=_cmd_mirror)
 
     s = sub.add_parser("bundle", help="recordings as Markdown for an assistant: the transcript and, with Echo "

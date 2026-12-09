@@ -289,6 +289,24 @@ def test_cli_mirror(setup, tmp_path, capsys):
     assert cli.main(["mirror"]) == 2  # a mirror copies nowhere
 
 
+def test_cli_sets_up_mirrors(setup, tmp_path, capsys):
+    library, dest = setup
+    rec = _rec(library)
+    rec.set_tags(["Client:Acme"])
+    settings.save(settings.Settings(data_dir=str(library.data_dir)))
+    assert cli.main(["mirror", "--add", str(dest)]) == 2  # no tags
+    assert cli.main(["mirror", "--add", str(tmp_path / "missing"), "--tags", "*"]) == 2
+    assert cli.main(["mirror", "--add", str(library.data_dir), "--tags", "*"]) == 2
+    assert cli.main(["mirror", "--add", str(dest), "--tags", "exportar"]) == 0
+    assert cli.main(["mirror", "--add", str(dest) + "/", "--tags", "exportar, #client:"]) == 0  # retagged, once
+    assert settings.load()[0].mirrors == [{"folder": str(dest), "tags": ["exportar", "client:"]}]
+    assert cli.main(["mirror"]) == 0 and (dest / "recordings" / rec.id / "metadata.json").is_file()
+    assert cli.main(["mirror", "--remove", str(tmp_path / "other")]) == 2
+    assert cli.main(["mirror", "--remove", str(dest)]) == 0
+    assert settings.load()[0].mirrors == [] and (dest / "recordings" / rec.id).is_dir()
+    capsys.readouterr()
+
+
 def test_settings_page_checks_folders(qapp, lib, tmp_path):
     from echo_app.ui.dialogs import SettingsDialog
 
