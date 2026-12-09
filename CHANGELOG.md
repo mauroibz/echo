@@ -5,6 +5,14 @@ tag.
 
 ## Unreleased
 
+### Added
+
+- Mirror: recordings carrying chosen tags are copied, with audio, transcript, summary, action
+  items and a `metadata.json`, to a folder another system reads (a synced Google Drive folder, a
+  share). Category rules (`client:`) send a whole kind automatically, a plain tag sends the
+  meetings picked one by one; removing the tag takes a recording out. The list and Details show
+  whether each one is in the mirror. `echo-app mirror` runs a pass from a terminal or a timer.
+
 ## 1.9.0 - 2026-12-03
 
 ### Added

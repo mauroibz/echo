@@ -10,7 +10,7 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from .. import collections, features, recorder, sets
+from .. import collections, features, mirror, recorder, sets
 from ..library import (FAILED, NEEDS_FINALIZE, READY, RECORDING, T_DONE, T_FAILED, T_QUEUED, T_RUNNING,
                        Library, Recording, fold_tag)
 from . import motion, theme
@@ -151,6 +151,8 @@ class LibraryModel(QAbstractListModel):
     def __init__(self, library: Library, parent=None):
         super().__init__(parent)
         self.library = library
+        self.mirror_cfg: tuple[str, list[str]] = ("", [])  # (folder, tags), set by the window
+        self._mirror = mirror.Status(library)
         self._all: dict[str, Recording] = {}
         self._mtimes: dict[str, float] = {}
         self._status: dict[str, Status] = {}
@@ -258,6 +260,13 @@ class LibraryModel(QAbstractListModel):
             return
         (self.expanded.add if on else self.expanded.discard)(sid)
         self._rebuild_rows()
+
+    def mirror_state(self, rec: Recording | None) -> mirror.State:
+        """The recording's state in the mirror (OFF without one); cheap enough for every repaint."""
+        dest, rules = self.mirror_cfg
+        if rec is None or not dest or not rules:
+            return mirror.State(mirror.OFF)
+        return self._mirror.of(rec, dest, rules)
 
     def is_expanded(self, sid: str) -> bool:
         return sid in self.expanded
@@ -537,6 +546,13 @@ class LibraryModel(QAbstractListModel):
         return len(self._all)
 
 
+def _mirror_icon(state: mirror.State) -> tuple[str, str] | None:
+    """(icon, color) for a row's mirror state: synced is quiet, a failure warns, the rest wait."""
+    return {mirror.SYNCED: ("share", "foam"), mirror.FAILED: ("warning", "amber"),
+            mirror.PENDING: ("refresh-cw", "on_deep_muted"),
+            mirror.WAITING: ("clock", "on_deep_muted")}.get(state.kind)
+
+
 class RowDelegate(QStyledItemDelegate):
     """Rows on the deep sidebar: title, date and length, and a status that only shouts when it matters."""
 
@@ -659,6 +675,11 @@ class RowDelegate(QStyledItemDelegate):
             sz = 16
             tinted_icon(name, color or "on_deep").paint(p, QRect(x, r.top() + (bfm.height() - sz) // 2, sz, sz))
             x += sz + 7
+        mark = _mirror_icon(index.model().mirror_state(rec)) if linked is None and not live else None
+        if mark is not None:
+            sz = 14
+            tinted_icon(*mark).paint(p, QRect(right_edge - sz, r.top() + (bfm.height() - sz) // 2, sz, sz))
+            right_edge -= sz + 8
         title_rect = QRect(x, r.top(), right_edge - x, bfm.height())
         p.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    bfm.elidedText(title, Qt.TextElideMode.ElideRight, title_rect.width()))

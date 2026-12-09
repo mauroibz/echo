@@ -544,6 +544,57 @@ class ExportLibraryDialog(FittedDialog):
         super().accept()
 
 
+class MirrorPage(QWidget):
+    """The mirror: a folder another system reads, and the tags whose recordings go there."""
+
+    def __init__(self, folder: str, tags: list[str], parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.addWidget(_dim("Recordings with one of these tags are copied to the folder, each in a folder of its "
+                           "own: the audio, the transcript, the minutes and action items when there are any, and "
+                           "a metadata.json that lists them. Choose a synced cloud folder (Google Drive, "
+                           "Nextcloud) or a share another system reads. Echo keeps it up to date while it runs; "
+                           "removing the tag takes the recording out again."))
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        self.folder = QLineEdit(folder)
+        self.folder.setPlaceholderText("Empty: no mirror")
+        row.addWidget(self.folder, 1)
+        browse = QPushButton(icon("folder"), "Choose…")
+        browse.clicked.connect(self._browse)
+        row.addWidget(browse)
+        w = QWidget()
+        w.setLayout(row)
+        form.addRow("Folder", w)
+        self.tags = QLineEdit(", ".join(tags))
+        self.tags.setPlaceholderText("exportar, client:")
+        self.tags.setToolTip("Separate tags with commas. A category followed by a colon (client:) takes every "
+                             "tag of that category, so every client's meetings go without tagging each one. "
+                             "Tags compare without case or accents.")
+        form.addRow("Tags", self.tags)
+        lay.addLayout(form)
+        lay.addWidget(_dim("A tag you add by hand, such as exportar, sends the meetings you choose; a category "
+                           "sends a whole kind by itself. Tags on people do not count: a recording goes only when "
+                           "it carries the tag."))
+        lay.addStretch(1)
+
+    def _browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Mirror folder", self.folder.text() or str(Path.home()))
+        if d:
+            self.folder.setText(d)
+
+    def values(self) -> tuple[str, list[str]]:
+        """(folder, tags); raises ValueError for a folder that is not there."""
+        from .. import mirror
+
+        folder = self.folder.text().strip()
+        if folder and not Path(folder).expanduser().is_dir():
+            raise ValueError(f"the folder {folder} is not there; Echo does not create it")
+        return (str(Path(folder).expanduser()) if folder else ""), mirror.parse_rules(self.tags.text())
+
+
 class BundleDialog(FittedDialog):
     """Which parts of the selected recordings to bundle, and where to: the clipboard or a zip.
     Copy is the default button, so with the remembered choices Enter is enough."""
@@ -618,6 +669,8 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self.dictionary, "Dictionary")
         self.watched = WatchedFoldersPage(self.cfg.watch_dirs, self.cfg.watch_collections)
         self.tabs.addTab(self.watched, "Import")
+        self.mirror = MirrorPage(self.cfg.mirror_dir, self.cfg.mirror_tags)
+        self.tabs.addTab(self.mirror, "Mirror")
         # Pages from extensions; each one's apply() saves it on OK.
         self.pages = list(pages)
         for title, page in self.pages:
@@ -777,6 +830,12 @@ class SettingsDialog(QDialog):
         self.cfg.use_adapter = self.adapter.isChecked()
         self.cfg.watch_dirs = self.watched.folders()
         self.cfg.watch_collections = self.watched.subfolders.isChecked()
+        try:
+            self.cfg.mirror_dir, self.cfg.mirror_tags = self.mirror.values()
+        except ValueError as e:
+            self.tabs.setCurrentWidget(self.mirror)
+            self.note.setText(f"Mirror: {e}")
+            return
         self.cfg.edit_autopause = self.autopause.isChecked()
         self.cfg.global_shortcuts = self.shortcuts.isChecked()
         self.cfg.language = self.language.currentData() or "es"

@@ -36,6 +36,8 @@ class Settings:
     export_sync: bool = False  # rewrite a recording's note there whenever it changes
     export_timestamps: bool = False  # paragraph times in exported notes
     export_audio: str = "link"  # link, copy or none
+    mirror_dir: str = ""  # folder another system reads (a synced cloud folder); empty = no mirror
+    mirror_tags: list[str] = field(default_factory=list)  # recordings with one of these tags go there
     global_shortcuts: bool = True  # Ctrl+Alt+R and Ctrl+Alt+N from any application (desktop portal)
     reduce_motion: bool = False  # no animations (also when the desktop has them off)
     background: bool = False  # keep running in the tray when the window closes, and start at login
@@ -69,6 +71,8 @@ _COMMENTS = {
     "export_sync": "Keep the exported notes up to date as recordings change (writes outside Echo's folder)",
     "export_timestamps": "Start exported paragraphs with their time",
     "export_audio": "Audio in exported notes: link (to Echo's file), copy, or none",
+    "mirror_dir": "Folder that recordings with a mirror tag are copied to, with transcript and minutes. Empty = off",
+    "mirror_tags": "Tags whose recordings go to the mirror folder; \"client:\" means any tag of that category",
     "global_shortcuts": "Record and take quick notes with keys that work in any application",
     "dock_when_recording": "Swap the window for the small recording dock whenever a recording starts",
 }

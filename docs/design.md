@@ -63,6 +63,7 @@ POSIX, `msvcrt.locking` on Windows. Every action in the window is also a CLI com
     transcript.partial.json       finished passages, for resuming after a crash
     transcribe.error              last failure
   sets/<set id>.json              a linked set: title and member ids in order
+  mirror.json, mirror.lock        what the mirror folder holds, per recording (a cache)
 ```
 
 Writes are atomic (temporary file, fsync, rename, fsync of the folder). Crop is stored as in
@@ -738,7 +739,8 @@ need Echo installed as a distribution, which it is not. An extension's module de
 few hooks, each called where Echo already does that kind of work: `register_cli` (subcommands),
 `doctor_checks`, `markdown_sections` (sections in a recording's note, after its header),
 `bundle_parts` (the parts of a recording a bundle can carry besides the transcript, each with a
-key, a label for the dialog, a heading and its Markdown),
+key, a label for the dialog, a heading and its Markdown; the mirror writes each as a file),
+`mirror_metadata` (keys added to a mirrored recording's `metadata.json`),
 `settings_pages` (Settings tabs with an `apply()` run on OK), `window_class`, `attach_window`
 `person_sections` (sections under a person's notes in People, rebuilt for each person) and
 `selection_actions` (entries in the menu of several selected recordings or of a collection: Studio's Ask…). An import or a hook that raises is logged and skipped, and a window class that
@@ -765,6 +767,50 @@ unchanged.
 network library (`socket`, `ssl`, `http`, `urllib.request`, `requests`, `httpx`) or Qt's
 networking beyond the local single-instance socket; `huggingface_hub` is allowed in `models.py`
 only.
+
+## The mirror
+
+The mirror hands chosen recordings to a system that reads files: a synced cloud folder, a share,
+another machine's inbox. It is a folder, not a connector: Echo opens no connection and holds no
+account, so whatever reads the folder (a Drive client, `rclone`, `scp` from a timer, an agent's
+own watcher) carries the meetings on. That keeps the core's rule of no network code.
+
+Which recordings go is a list of tags (`mirror_tags`), matched against the recording's own tags
+only: a category rule (`client:`) sends a whole kind automatically, a plain tag (`exportar`) is
+the user's choice one meeting at a time. People's tags, which search does count, are left out on
+purpose, so a meeting never leaves because of who spoke in it. A recording goes once its
+transcript is done; a meeting without its transcript is half a meeting for the reader.
+
+`mirror.sync` writes one folder per recording, `<date> <title>`, with `(<id>)` added when two
+would share a name. The documents are the transcript as Markdown (with times, so a reader can
+cite a moment) and as JSON, plus one Markdown file per part the `bundle_parts` hook offers, so a
+new kind of document an extension adds for bundles (questions, notes) reaches the mirror without
+a change here. `metadata.json` holds the recording's facts, every file with its SHA-256 and
+size, and whatever extensions return from `mirror_metadata(rec)` (Studio: the calendar event, the
+live action items without the user's private note, and the summary's date); an extension's key
+never replaces one of Echo's. It is written last and only when its content changed, and every
+file is written under a hidden temporary name and renamed into place, so a reader that sees
+`metadata.json` can trust what it lists and a sync client never uploads a half-written file.
+
+What was written is kept in `<data>/mirror.json`: per recording, its folder there, the hash of
+each file, the audio's source (hash and crop) and the recording folder's modification time at
+the copy. Every write in Echo and Studio renames a file into place, which touches the recording's
+folder, so that time says cheaply whether anything changed: unchanged recordings cost a `stat`
+per pass, and the list asks for every row on each repaint without reading a transcript. The
+ledger is a cache. Without it a pass compares each text file's bytes before writing and copies
+the audio again. Audio is copied (or cut with ffmpeg when cropped) only when its source or crop
+changes.
+
+A recording that stops matching, or is deleted, leaves: Echo removes the files the ledger says it
+wrote and the folder if it is then empty, so files a reader added survive. A failure (a full
+disk, a missing audio file) is kept per recording, shown, and retried on the next pass; the
+others go on. The folder itself must exist: Echo never creates it, so a cloud folder on an
+unmounted drive is reported instead of being filled on the local disk underneath.
+
+The window runs a pass over the recordings that changed three seconds after the change (a summary
+follows its transcript), one over the library at start and every ten minutes (retries, and a
+folder that came back), and one after Settings is saved. Passes take a file lock in the data
+folder, so `echo-app mirror` from a timer and the window never write at once.
 
 ## Packaging and dependency risk
 
