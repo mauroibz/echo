@@ -387,12 +387,12 @@ starts. Renaming the chosen collection SHALL move the choice with it, and emptyi
 choice back to the day-to-day list.
 
 #### Scenario: A client's meetings by default
-- **WHEN** the user chooses New collection… under Record, names it IHSA, and later presses Record three times over a week
-- **THEN** the three recordings are in IHSA, which the list shows each time, and the day-to-day list has none of them
+- **WHEN** the user chooses New collection… under Record, names it Acme, and later presses Record three times over a week
+- **THEN** the three recordings are in Acme, which the list shows each time, and the day-to-day list has none of them
 
 #### Scenario: Killed while recording
-- **WHEN** Echo is killed during a recording started with IHSA chosen and the recording is recovered
-- **THEN** it is in IHSA
+- **WHEN** Echo is killed during a recording started with Acme chosen and the recording is recovered
+- **THEN** it is in Acme
 
 ### Requirement: Icons for recordings and collections
 The user SHALL be able to give a recording, several at once, or a collection an optional icon: one
@@ -403,5 +403,5 @@ collection's icon SHALL follow a rename and go when the collection is emptied. W
 everything SHALL look as it did.
 
 #### Scenario: Finding a client's collection
-- **WHEN** the user right-clicks the collection IHSA, chooses Icon…, the green color and the hospital
-- **THEN** IHSA's row and the line under Record show a green hospital, now and after restarting Echo
+- **WHEN** the user right-clicks the collection Acme, chooses Icon…, the green color and the hospital
+- **THEN** Acme's row and the line under Record show a green hospital, now and after restarting Echo

@@ -62,7 +62,7 @@ def test_rules_and_matching(tmp_path):
     rec.update(collection="entrevistas")
     assert mirror.matching_tag(rec, work) == "collection:entrevistas"
     assert mirror.reason("collection:entrevistas") == " (folder entrevistas)"
-    assert mirror.check_tag("Trabajo Surus") == "trabajo surus"
+    assert mirror.check_tag("Trabajo Acme") == "trabajo acme"
     cfg = settings.Settings(mirrors=[{"folder": "/x", "tags": ["*"]}, {"folder": "", "tags": ["a"]},
                                      {"folder": "/y", "tags": []},
                                      {"folder": "/z/work-drive", "tags": ["exportar", "client:"]},

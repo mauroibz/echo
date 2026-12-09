@@ -123,5 +123,5 @@ SHALL file it in that collection instead, and `--collection ''` in none. `--quic
 never file.
 
 #### Scenario: One meeting elsewhere
-- **WHEN** IHSA is the choice and `echo-app record --collection Interno` runs
-- **THEN** the recording is in Interno and the choice is still IHSA
+- **WHEN** Acme is the choice and `echo-app record --collection Interno` runs
+- **THEN** the recording is in Interno and the choice is still Acme

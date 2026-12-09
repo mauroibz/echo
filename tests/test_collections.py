@@ -295,9 +295,9 @@ def test_studio_keeps_an_imported_batch_out_of_the_day_to_day(tmp_path):
 
     library = Library(tmp_path / "data")
     daily, batch = _rec(library, "Diaria"), _rec(library, "Archivada")
-    mine = library.create("Reunión IHSA", "recorded")
+    mine = library.create("Reunión Acme", "recorded")
     collections.file([batch], "Curso")
-    collections.file([mine], "IHSA")
+    collections.file([mine], "Acme")
     assert collections.apart(batch) and not collections.apart(mine) and not collections.apart(daily)
     actions.add(daily, "Llamar a Ana")
     actions.add(batch, "Repasar la clase")
@@ -313,23 +313,23 @@ def test_new_recordings_go_where_chosen(window, lib, monkeypatch):
     panel = window.recorder_panel
     assert panel.destination() == "" and panel.dest_btn.text() == "Into Recordings" and panel.dest_btn.isVisible()
     # Chosen before anything is in it: the first recording makes the collection.
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("  IHSA ", True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("  Acme ", True))
     panel._new_destination()
-    assert panel.destination() == "IHSA" and panel.dest_btn.text() == "Into IHSA"
-    assert settings.load()[0].record_collection == "IHSA"
+    assert panel.destination() == "Acme" and panel.dest_btn.text() == "Into Acme"
+    assert settings.load()[0].record_collection == "Acme"
     panel._fill_destinations()
     entries = [(a.text(), a.isChecked()) for a in panel.dest_menu.actions() if a.text()]
-    assert entries == [("Recordings (day to day)", False), ("IHSA", True), ("New folder…", False)]
+    assert entries == [("Recordings (day to day)", False), ("Acme", True), ("New folder…", False)]
     panel.start()
     assert wait_until(lambda: panel.session is not None)
     rid = panel.session.rec.id
-    assert lib.get(rid).meta.collection == "IHSA" and not panel.dest_btn.isVisible()  # filed from the start
+    assert lib.get(rid).meta.collection == "Acme" and not panel.dest_btn.isVisible()  # filed from the start
     pump(600)
     panel.stop()
     assert wait_until(lambda: lib.get(rid) is not None and lib.get(rid).meta.state == "ready", 20)
     window._refresh()
-    assert [(c.name, len(c.recordings)) for c in collections.all_of(lib)] == [("IHSA", 1)]
-    assert window.model.collection() == "IHSA" and window.current().id == rid  # shown where it went
+    assert [(c.name, len(c.recordings)) for c in collections.all_of(lib)] == [("Acme", 1)]
+    assert window.model.collection() == "Acme" and window.current().id == rid  # shown where it went
     # A quick note is not filed; the collection's menu switches the choice, and it follows a rename.
     panel.start(quick_note=True)
     assert wait_until(lambda: panel.session is not None)
@@ -338,9 +338,9 @@ def test_new_recordings_go_where_chosen(window, lib, monkeypatch):
     pump(600)
     panel.stop()
     assert wait_until(lambda: lib.get(note) is None or lib.get(note).meta.state == "ready", 20)
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("IHSA 2026", True))
-    window.rename_collection("IHSA")
-    assert panel.destination() == "IHSA 2026" and panel.dest_btn.text() == "Into IHSA 2026"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Acme 2026", True))
+    window.rename_collection("Acme")
+    assert panel.destination() == "Acme 2026" and panel.dest_btn.text() == "Into Acme 2026"
     panel.set_destination("")
     assert panel.destination() == "" and settings.load()[0].record_collection == ""
 
@@ -355,8 +355,8 @@ def test_record_from_the_command_line_follows_the_choice(tmp_path, capsys, monke
     monkeypatch.setenv("ECHO_CAPTURE_CMD", f"{sys.executable} -P {FAKE} {{path}} {{bps}}")
     cfg, _ = settings.load()
     library = Library(cfg.data_path)
-    collections.set_for_new("IHSA")
-    for args, where in (([], "IHSA"), (["--collection", ""], ""), (["--collection", "Otra"], "Otra")):
+    collections.set_for_new("Acme")
+    for args, where in (([], "Acme"), (["--collection", ""], ""), (["--collection", "Otra"], "Otra")):
         assert cli.main(["record", *args]) == 0
         assert (", into " + where if where else "default input\n") in capsys.readouterr().out or not where
         sess = recorder.active(library)
@@ -382,18 +382,18 @@ def test_icons_for_recordings_and_collections(tmp_path, capsys):
     assert all(hasattr(theme.current(), role) for role in collections.COLORS if role)
     a.update(icon="target:coral")
     assert library.get(a.id).meta.icon == "target:coral" and library.get(b.id).meta.icon == ""
-    collections.file([a, b], "IHSA")
-    assert collections.get(library, "IHSA").icon == ""
-    collections.set_icon(library, "ihsa", "hospital:foam")
-    assert collections.get(library, "IHSA").icon == "hospital:foam"
-    assert json.loads((library.data_dir / collections.LOOKS).read_text()) == {"icons": {"ihsa": "hospital:foam"}}
+    collections.file([a, b], "Acme")
+    assert collections.get(library, "Acme").icon == ""
+    collections.set_icon(library, "acme", "hospital:foam")
+    assert collections.get(library, "Acme").icon == "hospital:foam"
+    assert json.loads((library.data_dir / collections.LOOKS).read_text()) == {"icons": {"acme": "hospital:foam"}}
     assert cli.main(["collections", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["collections"][0]["icon"] == "hospital:foam"
     assert cli.main(["info", a.id, "--json"]) == 0 and '"icon": "target:coral"' in capsys.readouterr().out
     # The icon goes with a rename, and away when the collection does; a broken file is no icons.
-    collections.rename(library, "IHSA", "IHSA 2026")
-    assert collections.get(library, "IHSA 2026").icon == "hospital:foam" and "ihsa" not in collections.icons(library)
-    collections.dissolve(library, "IHSA 2026")
+    collections.rename(library, "Acme", "Acme 2026")
+    assert collections.get(library, "Acme 2026").icon == "hospital:foam" and "acme" not in collections.icons(library)
+    collections.dissolve(library, "Acme 2026")
     assert collections.icons(library) == {}
     (library.data_dir / collections.LOOKS).write_text("{nope")
     assert collections.icons(library) == {} and collections.all_of(library) == []
@@ -415,9 +415,9 @@ def test_icons_in_the_window(window, lib, monkeypatch):
     from echo_app.ui.collections import IconPicker
 
     a, b = _rec(lib, "Uno"), _rec(lib, "Dos")
-    collections.file([a], "IHSA")
+    collections.file([a], "Acme")
     window._refresh()
-    window.open_collection("IHSA")
+    window.open_collection("Acme")
     answers = iter(["target:coral", "hospital:lime", None, ""])
     asked = []
 
@@ -433,12 +433,12 @@ def test_icons_in_the_window(window, lib, monkeypatch):
     assert lib.get(a.id).meta.icon == "target:coral"
     assert _lit(window.list.grab(), coral) > 20  # the row shows its symbol, in its color
     assert _lit(window.collection_bar.grab(), lime) == 0
-    window.pick_collection_icon("IHSA")
+    window.pick_collection_icon("Acme")
     row = window.collection_bar.rows[1]
-    assert row.icon == "hospital:lime" and asked == [("“Uno”", ""), ("“IHSA”", "")]
+    assert row.icon == "hospital:lime" and asked == [("“Uno”", ""), ("“Acme”", "")]
     assert _lit(window.collection_bar.grab(), lime) > 20
-    window.recorder_panel.set_destination("IHSA")
-    assert window.recorder_panel.dest_btn.text() == "Into IHSA"
+    window.recorder_panel.set_destination("Acme")
+    assert window.recorder_panel.dest_btn.text() == "Into Acme"
     assert _lit(window.recorder_panel.dest_btn.grab(), lime) > 10  # the collection's own icon
     window.pick_icon()  # cancelled: kept
     assert lib.get(a.id).meta.icon == "target:coral" and asked[-1] == ("“Uno”", "target:coral")
@@ -449,7 +449,7 @@ def test_icons_in_the_window(window, lib, monkeypatch):
 def test_the_icon_picker(qapp):
     from echo_app.ui.collections import IconPicker
 
-    dlg = IconPicker("“IHSA”", "hospital:coral")
+    dlg = IconPicker("“Acme”", "hospital:coral")
     assert [n for n, b in dlg.buttons.items() if b.isChecked()] == ["hospital"]
     assert dlg.swatches["coral"].isChecked() and dlg.none_btn.isEnabled()
     dlg.swatches["amber"].click()
@@ -459,7 +459,7 @@ def test_the_icon_picker(qapp):
     assert not dlg2.none_btn.isEnabled() and dlg2.swatches[""].isChecked()
     dlg2.buttons["star"].click()
     assert dlg2.result() and dlg2.icon == "star"  # no color: the text's
-    dlg3 = IconPicker("“IHSA”", "star:lime")
+    dlg3 = IconPicker("“Acme”", "star:lime")
     dlg3.none_btn.click()
     assert dlg3.result() and dlg3.icon == ""
     for d in (dlg, dlg2, dlg3):
