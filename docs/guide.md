@@ -117,42 +117,72 @@ phone sync folder, WhatsApp exports, OBS's recordings folder) are imported while
 they finish copying. The files stay in place. Without the window, `echo-app import --watch` does
 the same.
 
-**Collections: a batch kept apart.** A round of interviews, a course or a client's archive does
-not belong among the day's recordings. Drop several files (or a folder) on the window and Echo
-asks where they go: name a collection, choose one you have, or press Just import for the usual
-list. A dropped folder offers its own name. One file alone is imported without a question.
+**Folders: meetings filed by client or project.** A client's meetings, a round of interviews, a
+course or an archive does not belong among the day's recordings. File them in folders, and put
+folders inside folders as your work is organized: a client under the company that serves it, an
+internal folder next to it. Drop several files (or a folder) on the window and Echo asks where they
+go: name a folder, choose one you have, or press Just import for the usual list. A dropped folder
+offers its own name. One file alone is imported without a question.
 
-- The collections show above the list, under **Recordings** (your day-to-day list, which holds
-  everything not filed). Click one to see its recordings; click Recordings to go back. While some
-  of a collection are still to be transcribed its count reads `7/15`.
-- With a collection open, what you drop or import goes into it. You can also drop files on a
-  collection's row, or drag recordings from the list onto a row (onto Recordings takes them out).
-- Right-click a recording, or a selection of several: **Move to collection** files them in one,
-  makes a new one, or sends them back to Recordings. A recording is in one collection at most; tags
-  are for what cuts across.
-- Right-click a collection: **Bundle…** copies or zips all of it for an assistant, **Rename…**,
-  and **Move all back to Recordings…**, which removes the collection and deletes nothing.
-- Search looks everywhere, and opening a result shows it in its collection.
-- **Recording into a collection.** Under Record, the line "Into Recordings" says where new
-  recordings are filed. Click it before a meeting to choose a collection, or New collection… for
-  one that does not exist yet; the choice stays until you change it, so a collection can be your
-  default. It applies to every way of starting a recording (the window, the dock, the tray, the
-  system-wide shortcut, `echo-app record`, and meetings Echo Studio records by itself). A
-  collection's right-click menu has the same switch, "File new recordings here". Quick notes are
-  never filed.
-- Settings → Import → "A subfolder is a collection": a folder made inside a watched folder becomes
-  a collection of its name, so a batch copied there files itself. Only folders directly inside.
+- The folders show above the list, under **Recordings** (your day-to-day list, which holds
+  everything not filed), each folder indented under the one it is in. Click one to see its
+  recordings and those of the folders inside it (a row from a folder inside says which, before the
+  date); click Recordings to go back. While some are still to be transcribed a count reads `7/15`.
+- **Making folders.** Right-click Recordings for **New folder…**, or a folder for **New folder
+  inside…**. A name with a slash makes the levels at once: `Agency/Acme` is Acme inside Agency. A
+  folder you make stays, empty, until you file something in it or remove it.
+- **Filing.** Drag recordings from the list onto a folder (onto Recordings takes them out), or
+  right-click a recording, or a selection of several: **Move to folder** lists every folder, makes a
+  new one, or sends them back to Recordings. A recording is in one folder at most; tags are for what
+  cuts across. With a folder open, what you drop or import goes into it, and files dropped on a
+  folder's row go there.
+- **Arranging folders.** Drag a folder onto another to put it inside, or onto Recordings to bring it
+  to the top; everything in it comes along. Right-click a folder: **Rename or move…** (a path moves
+  it: `Agency/Acme`), **Bundle…** copies or zips all of it for an assistant, and **Remove folder…**
+  moves what was in it, recordings and folders, up one level and deletes nothing.
+- Search looks everywhere, and opening a result shows it in its folder.
+- **Recording into a folder.** Under Record, the line "Into Recordings" says where new recordings
+  are filed. Click it before a meeting to choose a folder, or New folder… for one that does not
+  exist yet; the choice stays until you change it, so a folder can be your default. It applies to
+  every way of starting a recording (the window, the dock, the tray, the system-wide shortcut,
+  `echo-app record`, and meetings Echo Studio records by itself). A folder's right-click menu has
+  the same switch, "File new recordings here". Quick notes are never filed.
+- Settings → Import → "A subfolder is a folder in Echo": a folder made inside a watched folder
+  becomes a folder of its name, so a batch copied there files itself. Only folders directly inside.
 
-**Icons.** Right-click a recording (or several) or a collection and choose **Icon…** to give it a
+**Icons.** Right-click a recording (or several) or a folder and choose **Icon…** to give it a
 symbol in a color: pick the color at the top, then the symbol. A recording's icon shows before its
-title in the list; a collection's replaces its folder in the sidebar and in the line under Record.
+title in the list; a folder's replaces the folder symbol in the sidebar and in the line under Record.
 "No icon" takes it away.
 
-A collection is a line in each recording's `meta.json`, so it goes wherever the recordings go and
-there is nothing else to back up. With Echo Studio, a collection's recordings are summarized like
-any other. A batch you imported into a collection stays out of the Briefing and the Action items
-page and is not matched to calendar meetings; its minutes and items are in each recording's own
-views. Meetings you recorded count as your day's work whichever collection they are filed in.
+A recording's folder is a line in its `meta.json` (`"collection": "Agency/Acme"`), so it goes
+wherever the recordings go and there is nothing else to back up; only icons and folders made empty
+are kept in `collections.json`. The command line calls folders collections (`echo-app collections`,
+`--collection "Agency/Acme"`). With Echo Studio, a folder's recordings are summarized like any
+other. A batch you imported into a folder stays out of the Briefing and the Action items page and
+is not matched to calendar meetings; its minutes and items are in each recording's own views.
+Meetings you recorded count as your day's work whichever folder they are filed in.
+
+**Bringing a meeting from another computer.** For a meeting recorded on a laptop that has no mirror
+set up, there is nothing to configure. On the laptop, right-click the meeting (or select several)
+and choose **Copy for another computer…**, or File → Copy recording for another computer…, and
+pick a folder: a USB stick, your Downloads, a Drive folder. Echo writes one folder per recording,
+named by its date and time (`2026-12-09T10-30-00_ab12`), with the audio, the transcript and your
+edits, speakers, markers, notes, tags, its folder, Echo Studio's minutes and action items, plus
+`transcript.md` and a `metadata.json` that lists every file with its SHA-256. Carry that folder any
+way you like. On the other computer, drop it on Echo's window (as it is, or the `.zip` a Drive
+download gives you), or use File → Bring in a recording from another computer…. It comes in as if
+it had been recorded there: same id, title and date, in the same folder, not transcribed again.
+Echo checks every file against `metadata.json` first and brings in all of it or nothing, so a
+download cut short is refused with the file that is wrong; bringing the same meeting twice leaves
+the first one alone. A meeting's folder copied straight out of Echo's data folder (Show in folder)
+works too. Private notes on action items, Ask conversations and voiceprints stay on the computer
+that recorded it, as with a mirror. Once it is in, the cloud switch sends it to work like any other
+meeting. From a terminal: `echo-app copy-out ID --to FOLDER`, and `echo-app import FOLDER`.
+
+The copied folder is laid out as a mirror's `recordings/<id>/`, so it can also go straight into a
+mirror's `recordings/` folder by hand. When the computer you bring it to sends it to that mirror
+itself, leave that to it: a second upload of the same folder to Drive makes two folders of one name.
 
 ## Transcripts
 
@@ -341,23 +371,27 @@ ones to another system:
 | Name | Folder | Copies |
 |---|---|---|
 | Homelab | `/mnt/homelab/echo` | every recording, from the desktop and the laptop alike |
-| Trabajo | `~/Mirrors/work-drive` | the ones you tick, every meeting in the collection Clientes, and every `client:` tag |
+| Trabajo | `~/Mirrors/work-drive` | the ones you switch on, every meeting in the folder Clientes (and the folders inside it), and every `client:` tag |
 
 A mirror of chosen recordings can choose them three ways, together or alone:
 
-- **Ticked in the list.** Each recording gets a checkbox at the right of its title, one per such
-  mirror: tick it and the meeting goes. Details has the same box ("Send to Trabajo"), and the
-  right-click menu ticks a whole selection. A tick is a tag (`trabajo` unless you name another in
-  Settings), so it travels with the recording to your other computers and works from a terminal:
-  `echo-app tag ID +trabajo`.
-- **In a collection.** Every recording filed in the collections you check.
+- **Switched on, one by one.** Each recording gets a cloud at the right of its title, one per such
+  mirror, and the open meeting shows the mirror's name as a switch next to its tags (**☁ Trabajo**):
+  click either and the meeting goes; click again and it stops going. Details has the same box
+  ("Send to Trabajo"), and the right-click menu switches a whole selection. The switch is a tag
+  (`trabajo` unless you name another in Settings), so it travels with the recording to your other
+  computers and works from a terminal: `echo-app tag ID +trabajo`.
+- **In a folder.** Right-click a folder → **Send to Trabajo**: every recording in it and in the
+  folders inside it goes, now and whatever you file there later. The folder shows the cloud in the
+  sidebar, and a folder inside one that is sent shows the switch on, "(with Agency)". Settings →
+  Mirrors lists the folders too. Renaming or moving a folder keeps it sent.
 - **With a tag.** `client:` takes any tag of that category, `client:Acme` only that client. Tags on
   a person do not count; the recording itself must carry the tag.
 
-The checkbox tells the state at a glance: an empty box does not go, a ticked box went or is going,
-and a bare check means a collection or a tag sends it. Foam means copied, gray still to go (waiting
-for its transcript or for the next copy), amber that copying failed. A backup shows nothing on a
-row while all is well, only a waiting arrow or a warning.
+The cloud tells the state at a glance: faint, the meeting does not go; with an arrow, it goes and is
+waiting for its transcript or for the next copy; with a check, it is there; amber with a mark,
+copying failed. A meeting that a folder or a tag sends shows the same cloud; clicking it says why it
+goes. A backup shows nothing on a row while all is well, only a waiting arrow or a warning.
 
 A mirror is laid out as Echo's own recordings folder, plus files for readers that are not Echo:
 
@@ -377,7 +411,7 @@ Several computers can copy into the same folder: recording ids never repeat acro
 each Echo writes only its own recordings. A recording goes once it is transcribed and again whenever
 it changes (an edit, a new summary, a new title). **Nothing is ever removed from a mirror:**
 deleting a recording on your laptop to free space, or unticking it, leaves its copy where it is. To
-take a meeting out of a mirror, untick it and then delete its folder there by hand.
+take a meeting out of a mirror, switch it off and then delete its folder there by hand.
 
 **Smaller audio.** Echo records lossless FLAC, about 135 MB an hour of call. A mirror can take
 an Opus copy at 48 kb/s instead (Settings → Mirrors → Audio, or `--audio opus`): about 26 MB an hour,
@@ -397,7 +431,7 @@ next copy would undo an edit: recording, importing, editing, tags and deleting a
 title bar says "mirror, read only". Its search index lives in this computer's cache, so a mirror on
 a read-only share works too.
 
-A mirror of chosen recordings with no checkbox (only collections or tags) shows a small icon beside
+A mirror of chosen recordings with no switch (only folders or tags) shows a small icon beside
 each recording it takes: shared when it is copied, a circling arrow while a change waits, a clock
 until it is transcribed, a warning when copying failed. Details (Ctrl+I) has a line per mirror saying
 when it was copied or why not, and a button that opens its folder. Echo copies while it runs (in
@@ -433,13 +467,15 @@ echo-app pause | resume | stop | status
 echo-app mark [--note TEXT]       add a marker to the active recording
 echo-app markers ID               list a recording's markers
 echo-app sources                  list inputs (* marks the default)
-echo-app import PATH... [--collection NAME]   import audio or video files, or folders (into a collection)
+echo-app import PATH... [--collection NAME]   import audio or video files, or folders (into a folder);
+                                  a recording copied out on another computer (folder or .zip) comes in whole
 echo-app import --watch [FOLDER...] [--interval S]   keep importing new files (default: watched folders)
 echo-app transcribe ID|FILE|FOLDER... | --all [--wait] [--again] [--format F [--out PATH]]
                   [--timeout S] [--json] [--no-adapter] [--context TEXT] [--language CODE]
 echo-app info ID [--json]         one recording: transcript state, progress, speakers, files
 echo-app cancel ID
-echo-app collections [--json]     the collections and how many recordings each holds
+echo-app copy-out ID... --to FOLDER   copy recordings whole, to bring into Echo on another computer
+echo-app collections [--json]     the folders ("Agency/Acme") and how many recordings each holds
 echo-app collections ID... --add NAME | --remove   file recordings in a collection, or take them out
 echo-app list [QUERY] [--tag T] [--collection NAME] [--json]   list or search recordings (#word in QUERY is a tag,
                                   #category: any tag of a category, @name a speaker)
@@ -632,8 +668,8 @@ program. Echo sends nothing itself. Read it first: a language model wrote it.
 **Ask.** The switch over the transcript also has Ask: questions about what was said, answered by
 the same server, model and key as the minutes. It asks about the recording you are looking at (or
 the whole linked set). When you do not remember in which meeting something came up, widen it:
-**Add…** checks other recordings or whole collections, and in the list, **Ask…** in the menu of
-several selected recordings or of a collection opens Ask about them. A citation such as
+**Add…** checks other recordings or whole folders, and in the list, **Ask…** in the menu of
+several selected recordings or of a folder opens Ask about them. A citation such as
 [Reunión con Acme 14:05] opens that recording and plays from there, and the wider scope stays
 while you follow citations; **Only this recording** goes back to the one shown.
 
