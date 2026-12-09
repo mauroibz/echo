@@ -113,6 +113,28 @@ def mirror_metadata(rec) -> dict:
     return out
 
 
+def mirror_private(rec) -> dict:
+    """What a mirror gets instead of Studio's files: the action items without the user's private
+    notes, and no Ask conversations (the user's own questions)."""
+    import json
+
+    from echo_app.fsutil import read_json
+
+    from . import actions, ask
+
+    out: dict = {ask.FILE: None}
+    try:
+        data = read_json(rec.path(actions.FILE))
+    except (OSError, ValueError):
+        return out
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        data["items"] = [{**it, "note": ""} if isinstance(it, dict) else it for it in data["items"]]
+        out[actions.FILE] = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    else:
+        out[actions.FILE] = None  # unreadable: it might hold notes, so it stays home
+    return out
+
+
 _window = None
 _jobs = None
 _meetings = None

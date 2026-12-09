@@ -29,6 +29,10 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("ECHO_REDUCE_MOTION", "1")
     # Never the user's real keyring (Echo Studio's API key); tests/test_studio.py uses a fake one.
     monkeypatch.setenv("ECHO_NO_KEYRING", "1")
+    # A test that opens a mirror makes its folder read-only for the process; the next test starts clean.
+    from echo_app import fsutil
+
+    monkeypatch.setattr(fsutil, "_PROTECTED", set())
     return home
 
 

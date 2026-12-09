@@ -28,6 +28,25 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+class ReadOnlyError(PermissionError):
+    """A write inside a folder Echo only reads (a mirror other Echos write)."""
+
+
+_PROTECTED: set[Path] = set()
+
+
+def protect(folder: Path) -> None:
+    """Refuse every write through these helpers inside `folder` from now on, in this process."""
+    _PROTECTED.add(Path(folder).resolve())
+
+
+def check_writable(path: Path) -> None:
+    if _PROTECTED:
+        p = Path(path).resolve()
+        if any(p == root or p.is_relative_to(root) for root in _PROTECTED):
+            raise ReadOnlyError(f"{path} is in a mirror, which Echo only reads")
+
+
 def atomic_write_bytes(path: Path, data: bytes, mkdir: bool = False) -> None:
     """Write via temp file + fsync + rename, so readers see old or new content, never partial.
 
@@ -35,6 +54,7 @@ def atomic_write_bytes(path: Path, data: bytes, mkdir: bool = False) -> None:
     recording folder.
     """
     path = Path(path)
+    check_writable(path)
     if mkdir:
         path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")

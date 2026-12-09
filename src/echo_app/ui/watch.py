@@ -37,6 +37,8 @@ class FolderWatcher(QObject):
         """Watch the folders from settings (or the ones given), and look at them now."""
         if folders is None:
             folders = settings.load()[0].watch_dirs
+        if self.scanner.lib.read_only:
+            folders = []  # a mirror takes no imports
         self.folders = [Path(f).expanduser() for f in folders if f]
         self._watch()
         if self.folders:

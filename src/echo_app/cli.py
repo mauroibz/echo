@@ -158,32 +158,39 @@ def _cmd_mirror(args) -> int:
     from .settings import load
 
     cfg, _ = load()
-    if not cfg.mirror_dir or not cfg.mirror_tags:
-        print("No mirror is set up: choose a folder and tags in Settings, Mirror "
-              "(or mirror_dir and mirror_tags in settings.toml).", file=sys.stderr)
-        return 2
+    mirrors = mirror.configured(cfg)
     lib = Library(cfg.data_path)
-    res = None if args.status else mirror.sync(lib, cfg.mirror_dir, cfg.mirror_tags, force=args.force)
+    if lib.read_only:
+        print("This recordings folder is a mirror: the computers that write it copy into it.", file=sys.stderr)
+        return 2
+    if not mirrors:
+        print("No mirror is set up: add a folder and its tags in Settings, Mirrors "
+              "(or mirrors in settings.toml).", file=sys.stderr)
+        return 2
+    results = [] if args.status else mirror.sync(lib, mirrors, force=args.force)
     if args.json:
         status = mirror.Status(lib)
-        rows = []
-        for rec in lib.all():
-            st = status.of(rec, cfg.mirror_dir, cfg.mirror_tags)
-            if st.kind != mirror.OFF:
-                rows.append({"id": rec.id, "title": rec.meta.title, "state": st.kind, "detail": st.text,
-                             "folder": str(st.folder) if st.folder else None})
-        out = {"folder": str(Path(cfg.mirror_dir).expanduser()), "tags": cfg.mirror_tags, "recordings": rows}
-        if res is not None:
-            out["pass"] = {"written": res.written, "unchanged": res.unchanged, "removed": res.removed,
-                           "waiting": res.waiting, "failed": res.failed, "error": res.error or None}
-        print(json.dumps(out, ensure_ascii=False, indent=2))
-    elif res is not None:
-        print(res.summary())
-        for rid, why in res.failed.items():
-            print(f"  {rid}: {why}", file=sys.stderr)
-    if res is not None and res.error:
-        return 1
-    return 1 if res is not None and res.failed else 0
+        out = []
+        for k, m in enumerate(mirrors):
+            rows = []
+            for rec in lib.all():
+                st = status.of(rec, m)
+                if st.kind != mirror.OFF:
+                    rows.append({"id": rec.id, "title": rec.meta.title, "state": st.kind, "detail": st.text,
+                                 "folder": str(st.folder) if st.folder else None})
+            item = {"folder": str(m.path), "tags": list(m.tags), "recordings": rows}
+            if results:
+                r = results[k]
+                item["pass"] = {"copied": r.written, "unchanged": r.unchanged, "waiting": r.waiting,
+                                "failed": r.failed, "error": r.error or None}
+            out.append(item)
+        print(json.dumps({"mirrors": out}, ensure_ascii=False, indent=2))
+    else:
+        for r in results:
+            print(r.summary())
+            for rid, why in r.failed.items():
+                print(f"  {rid}: {why}", file=sys.stderr)
+    return 1 if any(r.error or r.failed for r in results) else 0
 
 
 def _cmd_export(args) -> int:
@@ -436,17 +443,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", metavar="PATH", help="file to write; default: standard output")
     s.set_defaults(func=_cmd_export)
 
-    s = sub.add_parser("mirror", help="copy the recordings with a mirror tag (Settings, Mirror) to the mirror "
-                                      "folder, with transcript, minutes and metadata; remove those that left",
+    s = sub.add_parser("mirror", help="copy recordings to the mirror folders (Settings, Mirrors) whose tags they "
+                                      "carry, in Echo's own layout with transcript, minutes and metadata",
                        formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog="""The window keeps the mirror up to date while it runs; this does one pass, for a
-timer or when the window is closed. Exit status: 0 done, 1 a recording failed, 2 no mirror set up.
+timer or when the window is closed. Nothing is removed from a mirror. Exit status: 0 done, 1 a recording
+or a folder failed, 2 no mirror set up.
 
   echo-app mirror                  one pass
-  echo-app mirror --status --json  each tagged recording's state, writing nothing""")
+  echo-app mirror --status --json  each mirror and the state of every recording it takes, writing nothing""")
     s.add_argument("--status", action="store_true", help="only report, write nothing")
     s.add_argument("--force", action="store_true", help="read every recording again, even unchanged ones")
-    s.add_argument("--json", action="store_true", help="the pass and each tagged recording's state as JSON")
+    s.add_argument("--json", action="store_true", help="each mirror, the pass and every recording it takes as JSON")
     s.set_defaults(func=_cmd_mirror)
 
     s = sub.add_parser("bundle", help="recordings as Markdown for an assistant: the transcript and, with Echo "

@@ -7,11 +7,13 @@ tag.
 
 ### Added
 
-- Mirror: recordings carrying chosen tags are copied, with audio, transcript, summary, action
-  items and a `metadata.json`, to a folder another system reads (a synced Google Drive folder, a
-  share). Category rules (`client:`) send a whole kind automatically, a plain tag sends the
-  meetings picked one by one; removing the tag takes a recording out. The list and Details show
-  whether each one is in the mirror. `echo-app mirror` runs a pass from a terminal or a timer.
+- Mirrors: recordings are copied, in Echo's own layout, to folders chosen in Settings, each with
+  the tags that send a recording there (`*` for all, `client:` for a whole category, a plain tag
+  for meetings picked one by one). Several computers can fill one folder (a homelab with every
+  meeting, a work server with the tagged ones), nothing is removed from it, and each recording
+  also gets `transcript.md`, the minutes and a `metadata.json` for other systems. An Echo pointed
+  at a mirror reads it all, read-only. The list and Details show what is copied;
+  `echo-app mirror` runs a pass from a timer.
 
 ## 1.9.0 - 2026-12-03
 

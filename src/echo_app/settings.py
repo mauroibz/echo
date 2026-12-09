@@ -36,8 +36,8 @@ class Settings:
     export_sync: bool = False  # rewrite a recording's note there whenever it changes
     export_timestamps: bool = False  # paragraph times in exported notes
     export_audio: str = "link"  # link, copy or none
-    mirror_dir: str = ""  # folder another system reads (a synced cloud folder); empty = no mirror
-    mirror_tags: list[str] = field(default_factory=list)  # recordings with one of these tags go there
+    # Folders recordings are copied to in Echo's own layout: [{"folder": str, "tags": [str]}], "*" = all.
+    mirrors: list[dict] = field(default_factory=list)
     global_shortcuts: bool = True  # Ctrl+Alt+R and Ctrl+Alt+N from any application (desktop portal)
     reduce_motion: bool = False  # no animations (also when the desktop has them off)
     background: bool = False  # keep running in the tray when the window closes, and start at login
@@ -71,8 +71,8 @@ _COMMENTS = {
     "export_sync": "Keep the exported notes up to date as recordings change (writes outside Echo's folder)",
     "export_timestamps": "Start exported paragraphs with their time",
     "export_audio": "Audio in exported notes: link (to Echo's file), copy, or none",
-    "mirror_dir": "Folder that recordings with a mirror tag are copied to, with transcript and minutes. Empty = off",
-    "mirror_tags": "Tags whose recordings go to the mirror folder; \"client:\" means any tag of that category",
+    "mirrors": "Folders recordings are copied to: each with the tags that send a recording there "
+               "(\"client:\" = any tag of that category, \"*\" = every recording)",
     "global_shortcuts": "Record and take quick notes with keys that work in any application",
     "dock_when_recording": "Swap the window for the small recording dock whenever a recording starts",
 }
@@ -103,14 +103,37 @@ def load(path: Path | None = None) -> tuple[Settings, str | None]:
         if f.name in raw:
             value = raw[f.name]
             default = getattr(s, f.name)
-            if type(value) is type(default) and (not isinstance(value, list) or all(isinstance(v, str) for v in value)):
+            if f.name == "mirrors":
+                value = _mirrors(value)
+                if value is not None:
+                    s.mirrors = value
+                    continue
+            elif type(value) is type(default) and (not isinstance(value, list)
+                                                   or all(isinstance(v, str) for v in value)):
                 setattr(s, f.name, value)
-            else:
-                log.warning("Ignoring setting %s: expected %s", f.name, type(default).__name__)
+                continue
+            log.warning("Ignoring setting %s: expected %s", f.name, type(default).__name__)
     return s, None
 
 
+def _mirrors(value) -> list[dict] | None:
+    """`mirrors` as written: a list of tables with a string `folder` and a list of string `tags`."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for m in value:
+        if not (isinstance(m, dict) and isinstance(m.get("folder"), str) and isinstance(m.get("tags"), list)
+                and all(isinstance(t, str) for t in m["tags"])):
+            return None
+        out.append({"folder": m["folder"], "tags": list(m["tags"])})
+    return out
+
+
 def _toml_value(v) -> str:
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    if isinstance(v, list) and any(isinstance(x, dict) for x in v):
+        return "[\n" + "".join(f"  {_toml_value(x)},\n" for x in v) + "]"
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(str(x)) for x in v) + "]"
     if isinstance(v, bool):

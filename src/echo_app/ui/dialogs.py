@@ -10,8 +10,8 @@ from PySide6.QtCore import QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QProgressBar, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__, dictionary, doctor, features, models, selfcmd, settings, transcription
 from . import motion, theme
@@ -545,54 +545,76 @@ class ExportLibraryDialog(FittedDialog):
 
 
 class MirrorPage(QWidget):
-    """The mirror: a folder another system reads, and the tags whose recordings go there."""
+    """Mirrors: folders recordings are copied to in Echo's own layout, each with the tags that send
+    a recording there."""
 
-    def __init__(self, folder: str, tags: list[str], parent=None):
+    def __init__(self, mirrors: list[dict], data_dir: Path, parent=None):
         super().__init__(parent)
+        self.data_dir = data_dir
         lay = QVBoxLayout(self)
-        lay.addWidget(_dim("Recordings with one of these tags are copied to the folder, each in a folder of its "
-                           "own: the audio, the transcript, the minutes and action items when there are any, and "
-                           "a metadata.json that lists them. Choose a synced cloud folder (Google Drive, "
-                           "Nextcloud) or a share another system reads. Echo keeps it up to date while it runs; "
-                           "removing the tag takes the recording out again."))
-        form = QFormLayout()
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        lay.addWidget(_dim("Recordings with one of a folder's tags are copied there as Echo keeps them, with the "
+                           "transcript, the minutes and a metadata.json for other systems. Use * to copy "
+                           "every recording (a homelab), client: for every client's meetings, or a tag you "
+                           "add by hand, such as exportar, for the ones you choose (a work server). Several "
+                           "computers can copy into one folder, and Echo can open it as its recordings "
+                           "folder to read them all. Nothing is ever removed from a mirror."))
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Folder", "Tags"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setToolTip("Double-click a cell to change it. Separate tags with commas; tags compare without "
+                              "case or accents, and tags on people do not count.")
+        for m in mirrors:
+            self._add_row(m.get("folder", ""), ", ".join(m.get("tags") or []))
+        lay.addWidget(self.table, 1)
         row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        self.folder = QLineEdit(folder)
-        self.folder.setPlaceholderText("Empty: no mirror")
-        row.addWidget(self.folder, 1)
-        browse = QPushButton(icon("folder"), "Choose…")
-        browse.clicked.connect(self._browse)
-        row.addWidget(browse)
-        w = QWidget()
-        w.setLayout(row)
-        form.addRow("Folder", w)
-        self.tags = QLineEdit(", ".join(tags))
-        self.tags.setPlaceholderText("exportar, client:")
-        self.tags.setToolTip("Separate tags with commas. A category followed by a colon (client:) takes every "
-                             "tag of that category, so every client's meetings go without tagging each one. "
-                             "Tags compare without case or accents.")
-        form.addRow("Tags", self.tags)
-        lay.addLayout(form)
-        lay.addWidget(_dim("A tag you add by hand, such as exportar, sends the meetings you choose; a category "
-                           "sends a whole kind by itself. Tags on people do not count: a recording goes only when "
-                           "it carries the tag."))
-        lay.addStretch(1)
+        add = QPushButton(icon("folder"), "Add folder…")
+        add.clicked.connect(self._add)
+        remove = QPushButton(icon("delete"), "Remove")
+        remove.clicked.connect(lambda: [self.table.removeRow(r) for r in
+                                        sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)])
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        lay.addLayout(row)
 
-    def _browse(self):
-        d = QFileDialog.getExistingDirectory(self, "Mirror folder", self.folder.text() or str(Path.home()))
+    def _add_row(self, folder: str, tags: str):
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        self.table.setItem(r, 0, QTableWidgetItem(folder))
+        self.table.setItem(r, 1, QTableWidgetItem(tags))
+
+    def _add(self):
+        d = QFileDialog.getExistingDirectory(self, "Mirror folder", str(Path.home()))
         if d:
-            self.folder.setText(d)
+            self._add_row(d, "*")
+            self.table.editItem(self.table.item(self.table.rowCount() - 1, 1))
 
-    def values(self) -> tuple[str, list[str]]:
-        """(folder, tags); raises ValueError for a folder that is not there."""
+    def values(self) -> list[dict]:
+        """The mirrors as settings keep them; raises ValueError naming a folder that cannot take one."""
         from .. import mirror
 
-        folder = self.folder.text().strip()
-        if folder and not Path(folder).expanduser().is_dir():
-            raise ValueError(f"the folder {folder} is not there; Echo does not create it")
-        return (str(Path(folder).expanduser()) if folder else ""), mirror.parse_rules(self.tags.text())
+        out = []
+        for r in range(self.table.rowCount()):
+            folder = (self.table.item(r, 0).text() if self.table.item(r, 0) else "").strip()
+            tags = mirror.parse_rules(self.table.item(r, 1).text() if self.table.item(r, 1) else "")
+            if not folder:
+                continue
+            if not tags:
+                raise ValueError(f"give {folder} at least one tag, or * for every recording")
+            why = mirror.check_folder(_Probe(self.data_dir), Path(folder))
+            if why:
+                raise ValueError(why)
+            out.append({"folder": str(Path(folder).expanduser()), "tags": tags})
+        return out
+
+
+class _Probe:
+    """What mirror.check_folder reads of a library, without opening (or creating) one."""
+
+    def __init__(self, data_dir: Path):
+        self.data_dir = Path(data_dir)
 
 
 class BundleDialog(FittedDialog):
@@ -669,8 +691,8 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self.dictionary, "Dictionary")
         self.watched = WatchedFoldersPage(self.cfg.watch_dirs, self.cfg.watch_collections)
         self.tabs.addTab(self.watched, "Import")
-        self.mirror = MirrorPage(self.cfg.mirror_dir, self.cfg.mirror_tags)
-        self.tabs.addTab(self.mirror, "Mirror")
+        self.mirror = MirrorPage(self.cfg.mirrors, self.cfg.data_path)
+        self.tabs.addTab(self.mirror, "Mirrors")
         # Pages from extensions; each one's apply() saves it on OK.
         self.pages = list(pages)
         for title, page in self.pages:
@@ -808,11 +830,14 @@ class SettingsDialog(QDialog):
 
     def accept(self):
         new_dir = Path(self.data_dir.text()).expanduser()
+        from ..library import MIRROR_MARKER
+
         try:
-            new_dir.mkdir(parents=True, exist_ok=True)
-            probe = new_dir / ".write-test"
-            probe.write_bytes(b"")
-            probe.unlink()
+            if not (new_dir / MIRROR_MARKER).is_file():  # a mirror is only read: it may be a read-only share
+                new_dir.mkdir(parents=True, exist_ok=True)
+                probe = new_dir / ".write-test"
+                probe.write_bytes(b"")
+                probe.unlink()
         except OSError as e:
             self.note.setText(f"That folder cannot be used: {e}")
             return
@@ -831,10 +856,10 @@ class SettingsDialog(QDialog):
         self.cfg.watch_dirs = self.watched.folders()
         self.cfg.watch_collections = self.watched.subfolders.isChecked()
         try:
-            self.cfg.mirror_dir, self.cfg.mirror_tags = self.mirror.values()
+            self.cfg.mirrors = self.mirror.values()
         except ValueError as e:
             self.tabs.setCurrentWidget(self.mirror)
-            self.note.setText(f"Mirror: {e}")
+            self.note.setText(f"Mirrors: {e}")
             return
         self.cfg.edit_autopause = self.autopause.isChecked()
         self.cfg.global_shortcuts = self.shortcuts.isChecked()

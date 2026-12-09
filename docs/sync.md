@@ -38,6 +38,15 @@ conflicts.
 - **After a sync tool restores or adds folders** while Echo was closed, Echo picks them up on
   start. To rebuild the search index by hand: `echo-app rescan`.
 
+## Several computers into one place: mirrors
+
+Syncing the data folder shares one library between computers in both directions. A mirror is the
+one-way alternative: each computer keeps its own library and copies recordings into a shared folder
+in the same layout (Settings → Mirrors, described in the [guide](guide.md)). A homelab can then hold
+every computer's meetings, a work server only the ones tagged for it, and an Echo pointed at either
+folder reads them all without changing them. Nothing is removed from a mirror when a recording is
+deleted on the computer that made it.
+
 ## Notes in a Markdown vault
 
 File → Export library to folder… (or `echo-app export --all FOLDER`) writes one Markdown note

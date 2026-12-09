@@ -44,7 +44,7 @@ class DetailsPanel(QScrollArea):
         self._marker_layout.setSpacing(2)
         self._marker_sig = None
         # Where the recording stands in the mirror; the window sets these when it has one.
-        self.mirror_of = None  # Recording -> mirror.State
+        self.mirror_of = None  # Recording -> [mirror.State], one per mirror that takes it
         self.open_folder = None  # Path -> None
         self.mirror = QWidget()
         ml = QVBoxLayout(self.mirror)
@@ -71,7 +71,7 @@ class DetailsPanel(QScrollArea):
         self.sections: list[tuple[QWidget, QWidget, bool]] = []  # section, content, hide when it has no text
         for head, w, textual in (("Notes", player.notes, False), ("Markers", self.markers, False),
                                  ("Context for transcription", player.context, False),
-                                 ("Transcript", transcript.status, True), ("Mirror", self.mirror, False),
+                                 ("Transcript", transcript.status, True), ("Mirrors", self.mirror, False),
                                  ("File", player.file_info, True),
                                  ("Statistics", player.stats, True)):
             sec = QWidget()
@@ -103,14 +103,13 @@ class DetailsPanel(QScrollArea):
                                                                or self.player.linked is not None))
 
     def _show_mirror(self):
-        from .. import mirror
-
         rec = self.player.rec if self.player.linked is None else None
-        st = self.mirror_of(rec) if self.mirror_of is not None and rec is not None else mirror.State(mirror.OFF)
-        self.mirror.setHidden(st.kind == mirror.OFF)
-        self.mirror_text.setText(st.text)
-        self._mirror_folder = st.folder
-        self.mirror_open.setVisible(st.folder is not None and st.folder.is_dir() and self.open_folder is not None)
+        states = self.mirror_of(rec) if self.mirror_of is not None and rec is not None else []
+        self.mirror.setHidden(not states)
+        self.mirror_text.setText("\n".join(s.text for s in states))
+        # The button opens the first copy there is (several mirrors: the first one in Settings).
+        self._mirror_folder = next((s.folder for s in states if s.folder is not None and s.folder.is_dir()), None)
+        self.mirror_open.setVisible(self._mirror_folder is not None and self.open_folder is not None)
 
     def _open_mirror(self):
         if self._mirror_folder is not None and self.open_folder is not None:
