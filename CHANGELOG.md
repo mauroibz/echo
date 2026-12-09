@@ -5,11 +5,13 @@ tag.
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-09
+
 ### Added
 
 - Mirrors: recordings are copied, in Echo's own layout, to folders chosen in Settings. A backup
-  takes every recording; another mirror takes the ones you tick (a checkbox on each row and in
-  Details), those in some collections, or those with some tags (`client:` for a whole category).
+  takes every recording; another mirror takes the ones you switch on (a cloud on each row and in
+  Details), those in some folders, or those with some tags (`client:` for a whole category).
   A mirror can take its audio as Opus at 48 kb/s, a fifth of the FLAC, while the recording stays
   lossless. Several computers can fill one folder (a homelab with every
   meeting, a work server with the tagged ones), nothing is removed from it, and each recording
