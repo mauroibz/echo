@@ -73,7 +73,7 @@ _COMMENTS = {
     "export_audio": "Audio in exported notes: link (to Echo's file), copy, or none",
     "mirrors": "Folders recordings are copied to: everything = true for all of them, or the chosen ones: "
                "ticked (check: the tag the checkbox sets), in collections, or with tags (\"client:\" = the "
-               "whole category)",
+               "whole category); audio = \"opus\" sends a smaller copy of lossless audio",
     "global_shortcuts": "Record and take quick notes with keys that work in any application",
     "dock_when_recording": "Swap the window for the small recording dock whenever a recording starts",
 }
@@ -117,7 +117,8 @@ def load(path: Path | None = None) -> tuple[Settings, str | None]:
     return s, None
 
 
-_MIRROR_KEYS = {"name": str, "folder": str, "everything": bool, "check": str, "collections": list, "tags": list}
+_MIRROR_KEYS = {"name": str, "folder": str, "everything": bool, "check": str, "collections": list, "tags": list,
+                "audio": str}
 
 
 def _mirrors(value) -> list[dict] | None:

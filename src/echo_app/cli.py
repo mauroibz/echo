@@ -180,7 +180,7 @@ def _cmd_mirror(args) -> int:
                     rows.append({"id": rec.id, "title": rec.meta.title, "state": st.kind, "detail": st.text,
                                  "folder": str(st.folder) if st.folder else None})
             item = {"name": m.label(), "folder": str(m.path), "everything": m.everything, "check": m.check or None,
-                    "collections": list(m.collections), "tags": list(m.tags), "recordings": rows}
+                    "collections": list(m.collections), "tags": list(m.tags), "audio": m.audio, "recordings": rows}
             if results:
                 r = results[k]
                 item["pass"] = {"copied": r.written, "unchanged": r.unchanged, "waiting": r.waiting,
@@ -220,10 +220,11 @@ def _mirror_setup(args, cfg, lib) -> int:
             print(f"{folder}: {why}", file=sys.stderr)
             return 2
         entry = mirror.normalized({"name": args.name or "", "folder": str(folder), "everything": everything,
-                                   "check": check, "collections": cols, "tags": tags})
+                                   "check": check, "collections": cols, "tags": tags, "audio": args.audio})
         cfg.mirrors = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)] + [entry]
         m = mirror.configured(type(cfg)(mirrors=[entry]))[0]
-        print(f"Mirror {m.label()} ({folder}): {_mirror_takes(m)}")
+        audio = f"; audio as Opus {mirror.OPUS_BITRATE}b/s" if m.audio == mirror.OPUS else ""
+        print(f"Mirror {m.label()} ({folder}): {_mirror_takes(m)}{audio}")
     else:
         folder = Path(args.remove).expanduser().absolute()
         kept = [m for m in cfg.mirrors if not same(str(m.get("folder") or ""), folder)]
@@ -521,6 +522,8 @@ or removed mirror at its next pass over the library (within ten minutes).
     s.add_argument("--collections", metavar="A,B", help="with --add: every recording in these collections goes")
     s.add_argument("--tags", metavar="RULES", help='with --add: recordings with these tags go ("client:" = the '
                                                    'whole category)')
+    s.add_argument("--audio", choices=["original", "opus"], default="original",
+                   help="with --add: the recording's own audio, or a smaller Opus copy (48 kb/s) of lossless audio")
     s.set_defaults(func=_cmd_mirror)
 
     s = sub.add_parser("bundle", help="recordings as Markdown for an assistant: the transcript and, with Echo "

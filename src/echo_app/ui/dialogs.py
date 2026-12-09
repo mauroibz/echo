@@ -611,6 +611,11 @@ class MirrorPage(QWidget):
         self.tags.setToolTip("Separate tags with commas; client: takes every tag of that category. Tags compare "
                              "without case or accents, and tags on people do not count.")
         f.addRow("Those tagged", self.tags)
+        self.opus = QCheckBox("Smaller audio: Opus at 48 kb/s, about a fifth of the size")
+        self.opus.setToolTip("Echo's recordings are lossless FLAC (about 135 MB an hour of call). This mirror gets an "
+                             "Opus copy instead (about 26 MB an hour); the original stays here. Imported audio, "
+                             "already compressed, goes as it is.")
+        f.addRow("Audio", self.opus)
         lay.addWidget(self.form)
         lay.addStretch(1)
         for m in self.mirrors:
@@ -623,6 +628,8 @@ class MirrorPage(QWidget):
         return f"{m['name'] or Path(m['folder']).name}   —   {m['folder']}"
 
     def _select(self, row: int):
+        from .. import mirror
+
         self._store()
         self._row = row
         self.form.setVisible(row >= 0)
@@ -647,6 +654,7 @@ class MirrorPage(QWidget):
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.collections.addItem(item)
         self.tags.setText(", ".join(m["tags"]))
+        self.opus.setChecked(m["audio"] == mirror.OPUS)
         self._enable()
 
     def _enable(self):
@@ -668,7 +676,8 @@ class MirrorPage(QWidget):
                 if self.collections.item(i).checkState() == Qt.CheckState.Checked]
         m = mirror.normalized({"name": name, "folder": self.folder.text().strip(),
                                "everything": self.everything.isChecked(), "check": check,
-                               "collections": cols, "tags": mirror.parse_rules(self.tags.text())})
+                               "collections": cols, "tags": mirror.parse_rules(self.tags.text()),
+                               "audio": mirror.OPUS if self.opus.isChecked() else mirror.ORIGINAL})
         self.mirrors[self._row] = m
         self.list.item(self._row).setText(self._title(m))
 

@@ -19,6 +19,16 @@ hold `*`, and otherwise as chosen recordings whose first plain tag is the tick.
 - **WHEN** a mirror's folder is on a share that is not mounted
 - **THEN** no folder is created and each recording it takes shows that the folder is not there
 
+### Requirement: A mirror can take smaller audio
+A mirror set to Opus SHALL receive lossless audio as Opus at 48 kb/s instead of the original file,
+checked to decode to the original's length, with its `meta.json` naming the Opus file and its
+`metadata.json` saying what it came from. The recording's own audio SHALL NOT change, and audio that
+is already compressed SHALL go as it is. The encode SHALL run again only when the original changes.
+
+#### Scenario: A work Drive with smaller audio
+- **WHEN** a 33-minute call recorded as FLAC is ticked for a mirror set to Opus
+- **THEN** the mirror holds `audio.opus` of about 14 MB instead of 75 MB, an Echo reading the mirror plays it, and the FLAC on the computer is unchanged
+
 ### Requirement: A mirror is an Echo data folder
 A mirror SHALL hold `echo-mirror.json`, each copied recording as `recordings/<id>/` with the
 recording's own files, and the linked sets of copied recordings in `sets/`. Files that exist only
