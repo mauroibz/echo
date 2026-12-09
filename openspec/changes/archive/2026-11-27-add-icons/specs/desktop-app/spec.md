@@ -9,5 +9,5 @@ collection's icon SHALL follow a rename and go when the collection is emptied. W
 everything SHALL look as it did.
 
 #### Scenario: Finding a client's collection
-- **WHEN** the user right-clicks the collection IHSA, chooses Icon…, the green color and the hospital
-- **THEN** IHSA's row and the line under Record show a green hospital, now and after restarting Echo
+- **WHEN** the user right-clicks the collection Acme, chooses Icon…, the green color and the hospital
+- **THEN** Acme's row and the line under Record show a green hospital, now and after restarting Echo

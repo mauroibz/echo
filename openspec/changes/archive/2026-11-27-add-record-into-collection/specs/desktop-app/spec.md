@@ -11,9 +11,9 @@ starts. Renaming the chosen collection SHALL move the choice with it, and emptyi
 choice back to the day-to-day list.
 
 #### Scenario: A client's meetings by default
-- **WHEN** the user chooses New collection… under Record, names it IHSA, and later presses Record three times over a week
-- **THEN** the three recordings are in IHSA, which the list shows each time, and the day-to-day list has none of them
+- **WHEN** the user chooses New collection… under Record, names it Acme, and later presses Record three times over a week
+- **THEN** the three recordings are in Acme, which the list shows each time, and the day-to-day list has none of them
 
 #### Scenario: Killed while recording
-- **WHEN** Echo is killed during a recording started with IHSA chosen and the recording is recovered
-- **THEN** it is in IHSA
+- **WHEN** Echo is killed during a recording started with Acme chosen and the recording is recovered
+- **THEN** it is in Acme
