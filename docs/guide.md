@@ -388,9 +388,13 @@ empty folder in its place, and it refuses a folder holding an Echo library that 
 lists every mirror with the state of each recording it takes.
 
 A homelab can be any folder this computer reaches: a mounted NFS or SMB share, `sshfs`, or a
-Syncthing folder. For Google Drive, use a local folder a Drive client keeps in sync (on Linux,
-`rclone sync` from a timer or a client such as Insync). Audio is the largest part: an hour of a
-recorded call is about 150 MB.
+Syncthing folder. For Google Drive, use a local folder that a Drive client uploads (on Linux,
+`rclone copy` or `rclone sync` from a timer, or a client such as Insync); leave out names that start
+with a dot, which are files still being written. Audio is the largest part: an hour of a recorded
+call is about 150 MB. To keep that space free, delete a recording's folder from the local mirror once
+it is uploaded, and upload with `rclone copy` so the deletion does not reach Drive: Echo does not
+write a removed copy back unless the recording changes (then the whole recording goes again), and
+`echo-app mirror --force` writes everything back.
 
 ## Command line
 

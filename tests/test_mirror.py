@@ -117,6 +117,37 @@ def test_a_mirror_keeps_what_was_deleted_or_untagged(setup):
     assert (dest / "recordings" / a.id / "meta.json").exists() and (dest / "recordings" / b.id / "meta.json").exists()
 
 
+def test_a_copy_moved_out_of_the_mirror_stays_out_until_the_recording_changes(setup):
+    """An uploader (rclone copy to Drive) frees the local mirror once the cloud has a recording."""
+    import shutil
+    import time
+
+    library, dest = setup
+    rec = _rec(library)
+    mirror.sync(library, _all(dest))
+    folder = dest / "recordings" / rec.id
+    shutil.rmtree(folder)
+    (res,) = mirror.sync(library, _all(dest))
+    assert res.written == [] and res.unchanged == 1 and not folder.exists()
+    state = mirror.Status(library).of(library.get(rec.id), _all(dest)[0])
+    assert state.kind == mirror.SYNCED and "moved out" in state.text and state.folder is None
+    folder.mkdir()  # a half-removed copy is repaired
+    (res,) = mirror.sync(library, _all(dest))
+    assert res.written == [rec.id] and (folder / "metadata.json").is_file()
+    shutil.rmtree(folder)
+    time.sleep(0.01)
+    library.get(rec.id).update(title="Otra")  # changed: written again, whole
+    mirror.sync(library, _all(dest))
+    assert json.loads((folder / "meta.json").read_text())["title"] == "Otra"
+    assert (folder / "audio.opus").read_bytes() == b"opus"
+    assert "moved out" not in mirror.Status(library).of(library.get(rec.id), _all(dest)[0]).text
+    shutil.rmtree(folder)
+    assert mirror.sync(library, _all(dest), force=True)[0].written == [rec.id]
+    shutil.rmtree(dest / "recordings")
+    (dest / mirror.MARKER).unlink()  # a new disk: filled again whole
+    assert mirror.sync(library, _all(dest))[0].written == [rec.id]
+
+
 def test_two_computers_fill_one_mirror_that_echo_reads(tmp_path):
     desktop, laptop = Library(tmp_path / "desktop"), Library(tmp_path / "laptop")
     hub = tmp_path / "homelab"

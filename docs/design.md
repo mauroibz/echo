@@ -804,7 +804,9 @@ because of who spoke in it. A recording goes once its transcript is done.
 a homelab is where meetings survive freeing space on a laptop, and a mirror written by several
 computers cannot tell a recording another one wrote from one this one forgot. Within a recording
 still copied, files it no longer has (a reverted edit) are removed, so the copy reads like the
-recording.
+recording. A recording's folder removed from the mirror after it was copied is not written back
+until the recording changes: a local folder an uploader empties once the cloud has each recording
+would otherwise fill again every pass. A mirror without its `echo-mirror.json` is filled whole.
 
 **Writing.** Every file goes under a hidden temporary name and is renamed into place, `meta.json`
 after the files it describes (an Echo reading the mirror lists a recording only once it has

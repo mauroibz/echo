@@ -33,6 +33,11 @@
   file's size, modification time and hash, so audio is copied again only when it changes.
 - Files a recording no longer has (a reverted edit) are removed from its copy; the archive rule is
   about recordings, not about stale files inside one.
+- A recording folder removed from the mirror whole, after it was copied, is not written back while
+  the recording is unchanged (the ledger marks it `away`). The Drive setup this was built for
+  uploads the mirror with `rclone copy` and then deletes uploaded folders to save local space;
+  rewriting them would refill the disk every ten minutes. A folder that is there without
+  `metadata.json` is repaired, and a mirror without `echo-mirror.json` (a new disk) is filled whole.
 - The audio is the original file; a crop travels in `meta.json` (Echo applies it) and in
   `metadata.json` (`crop`), so a reader that wants the cropped span cuts it.
 - Read-only is enforced at two levels: the window turns off what writes, and `fsutil.protect`
