@@ -17,6 +17,16 @@ tag.
   at a mirror reads it all, read-only. The list and Details show what is copied;
   `echo-app mirror` runs a pass from a timer. A copy deleted from the mirror (after an uploader
   took it) is not written back unless the recording changes.
+- Folders inside folders: the sidebar's collections are folders now, nested by a path
+  (`Agency/Acme`). Make one empty (New folder…, New folder inside…), drag recordings onto it, drag
+  a folder onto another to put it inside, rename or move it, or remove it (what was in it moves up
+  one level). Opening a folder shows what is in the folders inside it too.
+- One switch to send a meeting to work: a cloud on each row and the mirror's name as a switch next
+  to the open meeting's tags replace the checkbox; a folder's menu sends the whole folder, with the
+  folders inside it.
+- Copy for another computer: a meeting (or several) written to a folder whole, with its transcript,
+  edits and minutes; drop that folder, or a .zip of it, on Echo on another computer and it comes in
+  as if recorded there, checked file by file. `echo-app copy-out ID --to FOLDER`.
 
 ## 1.9.0 - 2026-12-03
 

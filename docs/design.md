@@ -687,6 +687,27 @@ holds only looks, keyed by folded name, and losing it loses icons and nothing el
 Asking on a drop only from two files up keeps the common case (one voice note, one meeting video)
 free of a dialog, and with a collection open nothing is asked: the open place is the answer.
 
+**Folders inside folders.** The window calls collections folders, and a name is a path joined by
+`/` ("Agency/Acme/Sales"): still one field per recording, so nesting added no file and no index
+column. A parent exists while something is filed below it; `collections.group` returns the whole
+tree in reading order (sorted by the folded parts, so a folder's children come before its next
+sibling), each folder holding its own recordings and those below it. Opening a folder shows its
+subtree, which is what "everything for this client" means; a row from a folder below says which.
+Renaming or moving a folder rewrites the prefix in each recording below it, and removing one lifts
+what was in it one level rather than emptying the tree into Recordings. Moving a folder into itself
+is refused. The one thing not in recordings is a folder made before anything is filed in it, kept
+as `made` in `collections.json` beside the icons, so the user can lay out the structure first and
+drag recordings in after; losing the file loses those empty folders and nothing else. A mirror that
+chose a folder takes the folders inside it (`collections.within`), and renaming, moving or removing
+a folder updates the mirrors that chose it, so a folder keeps going where it went.
+
+**One switch per work mirror.** The row's mirror checkbox read as a generic checkbox with no
+meaning; it is now a cloud in the same place and with the same state colors (faint: does not go;
+arrow: going; check: there; amber: failed), and the open meeting's header shows the same switch
+with the mirror's name, so the choice is made where the meeting is read. Both still set the
+mirror's check tag, so nothing changed in what travels between computers. A folder's menu sends the
+whole folder by adding it to the mirror's `collections`.
+
 ### Linked sets
 
 A set is one row in the list model (a flat list with heading, recording, set and part rows,
@@ -849,6 +870,26 @@ mirrors, and says so in its title. Studio neither summarizes nor reads the calen
 is off rather than lost: the computer that made a recording copies it again at its next change and
 would undo an edit made in the mirror. Two-way editing would need conflict handling, and syncing
 the data folder itself (see `docs/sync.md`) already covers sharing one library both ways.
+
+
+### Carrying a recording by hand
+
+A meeting recorded on a computer with no mirror reaches another Echo through `carry`: `copy_out`
+writes `<dest>/<id>/` with the mirror's own writer (`mirror._write`, the original audio, tag
+"copied by hand"), so the folder is the same as a mirror entry, with the same private files left
+out, and a person can drop it into a mirror's `recordings/` as well as onto another Echo. Taking it
+in (`carry.take_in`, reached from `importer.import_paths`, so a drop, the file picker and
+`echo-app import` all do it) keeps the recording's id, which is unique across computers, so the
+same meeting brought twice is a duplicate rather than a second copy, and a mirror that both
+computers write gets one folder for it. It copies the recording's own files to a hidden
+`recordings/.carry-*` folder, checks each against the SHA-256 in `metadata.json` (or the audio
+against `meta.sha256` for a folder copied from a data folder), and renames the folder into place: a
+half download is refused whole and the library never lists half a meeting. `metadata.json` and the
+`.md` documents are left out, since they describe the copy and would go stale after an edit (and a
+mirror would send the stale one, as a recording's own file wins over a generated document). A
+`.zip` (what a Drive folder download gives) is opened into `<data>/.carry/` with names that would
+escape it refused, and removed after. A carried recording keeps its own folder; one with none
+takes the folder it was dropped into. It is transcribed only if it came without a transcript.
 
 ## Packaging and dependency risk
 
