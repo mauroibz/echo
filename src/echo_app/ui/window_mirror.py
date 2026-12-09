@@ -39,7 +39,10 @@ class MirrorMixin:
         self.details.refresh()
 
     def mirror_now(self, announce: bool = False):
-        """A pass over the whole library (at start, every few minutes, after Settings)."""
+        """A pass over the whole library (at start, every few minutes, after Settings). Mirrors are read
+        from settings each time, so one added with `echo-app mirror --add` is taken without a restart."""
+        if not self.library.read_only:
+            self._mirror_configure()
         self._mirror_full = True
         self._mirror_announce = self._mirror_announce or announce
         self._mirror_timer.start(0)

@@ -385,7 +385,10 @@ the tray too) and goes over the whole library every ten minutes, which retries f
 folder must exist: on a drive that is not mounted Echo says so and waits rather than filling an
 empty folder in its place, and it refuses a folder holding an Echo library that is not a mirror.
 `echo-app mirror` does one pass from a terminal or a timer, and `echo-app mirror --status --json`
-lists every mirror with the state of each recording it takes.
+lists every mirror with the state of each recording it takes. `echo-app mirror --add FOLDER --tags
+"exportar, client:"` sets up a mirror without the window (a script or an assistant can), and
+`--remove FOLDER` stops one; a running window takes the change at its next pass, within ten
+minutes.
 
 A homelab can be any folder this computer reaches: a mounted NFS or SMB share, `sshfs`, or a
 Syncthing folder. For Google Drive, use a local folder that a Drive client uploads (on Linux,
@@ -426,6 +429,7 @@ echo-app unlink ID                a set id dissolves the set; a recording id tak
 echo-app export ID [--format txt|md|srt|vtt|json] [--out PATH]   (ID may be a set's)
 echo-app export --all FOLDER [--audio link|copy|none] [--timestamps]   Markdown notes for a vault
 echo-app mirror [--status] [--force] [--json]   copy recordings to the mirror folders whose tags they carry
+echo-app mirror --add FOLDER --tags RULES       set up a mirror (--remove FOLDER stops one)
 echo-app bundle ID... | --collection NAME [--parts transcript,summary,actions] [--timestamps] [--out FILE.zip|FILE.md]
                                   recordings (or sets) as Markdown for an assistant; printed without --out
 echo-app models download | status
