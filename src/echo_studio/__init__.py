@@ -87,6 +87,32 @@ def bundle_parts(rec) -> list[tuple[str, str, str, str]]:
     return out
 
 
+MIRROR_ITEM_KEYS = ("uid", "text", "description", "owner", "owner_email", "due", "at", "at_stamp", "context",
+                    "done", "quote")
+
+
+def mirror_metadata(rec) -> dict:
+    """The calendar event and the live action items, for the mirror's metadata.json. The user's
+    private note on an item, discarded items and the tracker hand-off state stay out."""
+    from echo_app.library import Library
+
+    from . import calendar, data, summary
+
+    out: dict = {}
+    ev = calendar.event_of(rec)
+    if ev is not None:
+        out["meeting"] = ev.as_dict()
+    lib = Library(rec.folder.parent.parent)
+    items = data.action_items(rec, lib=lib)
+    if items:
+        out["action_items"] = [{k: it[k] for k in MIRROR_ITEM_KEYS} for it in items]
+    s = summary.load(rec)
+    if s:
+        out["minutes"] = {"created": s.get("created"), "template": s.get("template"),
+                          "stale": summary.stale(rec, s)}
+    return out
+
+
 _window = None
 _jobs = None
 _meetings = None

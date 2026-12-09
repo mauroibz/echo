@@ -43,6 +43,24 @@ class DetailsPanel(QScrollArea):
         self._marker_layout.setContentsMargins(0, 0, 0, 0)
         self._marker_layout.setSpacing(2)
         self._marker_sig = None
+        # Where the recording stands in the mirror; the window sets these when it has one.
+        self.mirror_of = None  # Recording -> mirror.State
+        self.open_folder = None  # Path -> None
+        self.mirror = QWidget()
+        ml = QVBoxLayout(self.mirror)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(4)
+        self.mirror_text = QLabel()
+        self.mirror_text.setWordWrap(True)
+        self.mirror_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        ml.addWidget(self.mirror_text)
+        self.mirror_open = QPushButton("Show in the folder")
+        self.mirror_open.setObjectName("markerrow")
+        self.mirror_open.setFlat(True)
+        self.mirror_open.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mirror_open.clicked.connect(self._open_mirror)
+        ml.addWidget(self.mirror_open)
+        self._mirror_folder = None
         for w in (player.file_info, player.stats, transcript.status):
             w.setWordWrap(True)
             w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -53,7 +71,8 @@ class DetailsPanel(QScrollArea):
         self.sections: list[tuple[QWidget, QWidget, bool]] = []  # section, content, hide when it has no text
         for head, w, textual in (("Notes", player.notes, False), ("Markers", self.markers, False),
                                  ("Context for transcription", player.context, False),
-                                 ("Transcript", transcript.status, True), ("File", player.file_info, True),
+                                 ("Transcript", transcript.status, True), ("Mirror", self.mirror, False),
+                                 ("File", player.file_info, True),
                                  ("Statistics", player.stats, True)):
             sec = QWidget()
             sl = QVBoxLayout(sec)
@@ -74,6 +93,7 @@ class DetailsPanel(QScrollArea):
     def refresh(self):
         """Follow what the player shows: its markers, and which sections have anything."""
         self._show_markers(self.player.wave.markers if self.player.wave.isEnabled() else [])
+        self._show_mirror()
         tp = self.transcript
         for sec, w, textual in self.sections:
             empty = textual and not w.text().strip()
@@ -81,6 +101,20 @@ class DetailsPanel(QScrollArea):
                 empty = True  # the status of a transcript that is not shown: none yet, or one being made
             sec.setVisible(not w.isHidden() and not empty and (self.player.rec is not None
                                                                or self.player.linked is not None))
+
+    def _show_mirror(self):
+        from .. import mirror
+
+        rec = self.player.rec if self.player.linked is None else None
+        st = self.mirror_of(rec) if self.mirror_of is not None and rec is not None else mirror.State(mirror.OFF)
+        self.mirror.setHidden(st.kind == mirror.OFF)
+        self.mirror_text.setText(st.text)
+        self._mirror_folder = st.folder
+        self.mirror_open.setVisible(st.folder is not None and st.folder.is_dir() and self.open_folder is not None)
+
+    def _open_mirror(self):
+        if self._mirror_folder is not None and self.open_folder is not None:
+            self.open_folder(self._mirror_folder)
 
     def _show_markers(self, markers: list[dict]):
         sig = [(m.get("at"), m.get("note")) for m in markers]

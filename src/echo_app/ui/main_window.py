@@ -26,13 +26,15 @@ from .collections import CollectionBar
 from .window_capture import CaptureMixin
 from .window_collections import CollectionsMixin
 from .window_library import LibraryActionsMixin
+from .window_mirror import MirrorMixin
 from .window_parts import DropOverlay, Toast, ViewSwitch, _SpaceFilter
 from .window_search import SearchImportMixin
 
 log = logging.getLogger(__name__)
 
 
-class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, CaptureMixin, QMainWindow):
+class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, CaptureMixin, MirrorMixin,
+                 QMainWindow):
     """The window: the sidebar with the recorder and the library beside the selected recording.
     Its actions on the list, search and import, and recording from outside the window are in the
     `window_*` mixins; this class builds the parts, keeps the state and follows the selection."""
@@ -70,6 +72,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         self._transcript_times = {r.id: self._transcript_time(r) for r in self.model._all.values()}
         self.model.recordings_changed.connect(self._check_transcribed)
         self.model.recordings_changed.connect(self._shown_changed)
+        self._build_mirror()
         self.shortcuts = None
         self.watcher = FolderWatcher(self.library, self)
         self.watcher.imported.connect(self._watched_import)
@@ -920,6 +923,8 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         accepted = dlg.exec()
         if accepted:
             self.watcher.configure()
+            self._mirror_configure()
+            self.mirror_now(announce=bool(self.model.mirror_cfg[0] and self.model.mirror_cfg[1]))
         if accepted and getattr(dlg, "data_changed", False):
             QMessageBox.information(self, "Recordings folder",
                                     "Echo will use the new folder the next time it starts. "

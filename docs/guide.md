@@ -333,6 +333,48 @@ and one per linked set (title, date, tags as nested `#client/Acme` tags, people,
 headings, the text, a link to the audio), into any folder such as an Obsidian vault, and can
 keep it up to date while Echo runs.
 
+**A mirror for another system.** To hand meetings to a system that reads files (a company's
+agents, a shared drive, another machine), Settings → Mirror takes a folder and a list of tags.
+Every recording that carries one of those tags is copied there as a folder of its own, named
+after its date and title:
+
+```text
+2026-12-03 Weekly with Acme/
+  audio.flac        the recording (only the cropped span when it has a crop)
+  transcript.md     the transcript with speakers and passage times
+  transcript.json   the passages with their start and end times
+  summary.md        with Echo Studio: the summary, the action items, and any part a bundle offers
+  actions.md
+  metadata.json     title, date, length, tags, people, speakers, language, the tag that sent it,
+                    each file with its SHA-256 and size, and with Echo Studio the calendar
+                    event and the action items (never your private note on an item)
+```
+
+Choose the tags so that some go by themselves and others only when you say: `client:` sends
+every recording tagged with any client, `client:Acme` only that client, and a tag you add by
+hand, such as `exportar`, sends the meetings you pick one by one. Tags on a person do not count;
+the recording itself must carry the tag.
+
+A recording goes once it is transcribed, and goes again whenever it changes: an edit, a new
+summary, a new title (the folder is renamed). Removing the tag, or deleting the recording, takes
+its folder out of the mirror; files someone else put in that folder stay, and so does the folder.
+`metadata.json` is written last and every file is renamed into place when complete, so a reader
+or a sync client never sees half a meeting.
+
+The list shows a small icon beside each mirrored recording: shared when it is in the mirror, a
+circling arrow while a change waits to be copied, a clock until it is transcribed, a warning when
+copying failed. Details (Ctrl+I) says when it was copied and why, with a button that opens its
+folder. Echo copies while it runs (in the tray too) and checks the whole library every ten
+minutes, which retries failures. The folder must exist: if it is on a drive that is not mounted,
+Echo says so and waits rather than filling an empty folder in its place. `echo-app mirror` does
+one pass from a terminal or a timer, and `echo-app mirror --status --json` lists every tagged
+recording's state.
+
+For Google Drive, point the mirror at a local folder a Drive client keeps in sync (on Linux,
+`rclone sync` from a timer or a client such as Insync; elsewhere, Google Drive for desktop in
+mirror mode). Audio is the
+largest part: an hour of a recorded call is about 150 MB.
+
 ## Command line
 
 Every core action also works from a terminal:
@@ -362,6 +404,7 @@ echo-app link ID ID... [--title T]   link recordings into a set (a set id among 
 echo-app unlink ID                a set id dissolves the set; a recording id takes it out of its set
 echo-app export ID [--format txt|md|srt|vtt|json] [--out PATH]   (ID may be a set's)
 echo-app export --all FOLDER [--audio link|copy|none] [--timestamps]   Markdown notes for a vault
+echo-app mirror [--status] [--force] [--json]   copy recordings with a mirror tag to the mirror folder
 echo-app bundle ID... | --collection NAME [--parts transcript,summary,actions] [--timestamps] [--out FILE.zip|FILE.md]
                                   recordings (or sets) as Markdown for an assistant; printed without --out
 echo-app models download | status
@@ -632,6 +675,7 @@ starts Echo without Studio.
 | Settings | `~/.config/echo/settings.toml` |
 | Dictionary of names and terms | `~/.config/echo/glossary.toml` |
 | People's profiles (notes, tags) | `~/.local/share/echo/people/`, one file per person |
+| What is in the mirror folder | `~/.local/share/echo/mirror.json` (a cache; deleting it costs one full copy) |
 | Learned voices | `~/.config/echo/voices.json` |
 | Logs | `~/.local/state/echo/` |
 | Waveform cache | `~/.cache/echo/` |

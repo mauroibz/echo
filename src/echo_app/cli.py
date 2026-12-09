@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -149,6 +150,40 @@ def _cmd_tag(args) -> int:
     tags = rec.set_tags(tags)
     print(" ".join(f"#{t}" for t in tags) or "No tags.")
     return 0
+
+
+def _cmd_mirror(args) -> int:
+    from . import mirror
+    from .library import Library
+    from .settings import load
+
+    cfg, _ = load()
+    if not cfg.mirror_dir or not cfg.mirror_tags:
+        print("No mirror is set up: choose a folder and tags in Settings, Mirror "
+              "(or mirror_dir and mirror_tags in settings.toml).", file=sys.stderr)
+        return 2
+    lib = Library(cfg.data_path)
+    res = None if args.status else mirror.sync(lib, cfg.mirror_dir, cfg.mirror_tags, force=args.force)
+    if args.json:
+        status = mirror.Status(lib)
+        rows = []
+        for rec in lib.all():
+            st = status.of(rec, cfg.mirror_dir, cfg.mirror_tags)
+            if st.kind != mirror.OFF:
+                rows.append({"id": rec.id, "title": rec.meta.title, "state": st.kind, "detail": st.text,
+                             "folder": str(st.folder) if st.folder else None})
+        out = {"folder": str(Path(cfg.mirror_dir).expanduser()), "tags": cfg.mirror_tags, "recordings": rows}
+        if res is not None:
+            out["pass"] = {"written": res.written, "unchanged": res.unchanged, "removed": res.removed,
+                           "waiting": res.waiting, "failed": res.failed, "error": res.error or None}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    elif res is not None:
+        print(res.summary())
+        for rid, why in res.failed.items():
+            print(f"  {rid}: {why}", file=sys.stderr)
+    if res is not None and res.error:
+        return 1
+    return 1 if res is not None and res.failed else 0
 
 
 def _cmd_export(args) -> int:
@@ -400,6 +435,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="default: from the --out suffix, else txt")
     s.add_argument("--out", metavar="PATH", help="file to write; default: standard output")
     s.set_defaults(func=_cmd_export)
+
+    s = sub.add_parser("mirror", help="copy the recordings with a mirror tag (Settings, Mirror) to the mirror "
+                                      "folder, with transcript, minutes and metadata; remove those that left",
+                       formatter_class=argparse.RawDescriptionHelpFormatter,
+                       epilog="""The window keeps the mirror up to date while it runs; this does one pass, for a
+timer or when the window is closed. Exit status: 0 done, 1 a recording failed, 2 no mirror set up.
+
+  echo-app mirror                  one pass
+  echo-app mirror --status --json  each tagged recording's state, writing nothing""")
+    s.add_argument("--status", action="store_true", help="only report, write nothing")
+    s.add_argument("--force", action="store_true", help="read every recording again, even unchanged ones")
+    s.add_argument("--json", action="store_true", help="the pass and each tagged recording's state as JSON")
+    s.set_defaults(func=_cmd_mirror)
 
     s = sub.add_parser("bundle", help="recordings as Markdown for an assistant: the transcript and, with Echo "
                                       "Studio, the summary and action items; printed, or a zip of notes")

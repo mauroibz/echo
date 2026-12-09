@@ -1034,3 +1034,18 @@ def test_switch_all_from_the_view(window, lib, server, studio):
     view.actions.undo_bar.undo()
     assert [it["state"] for it in actions.load(lib.get(rec.id))["items"]] == ["proposed", "proposed"]
     assert view.all_btn.text() == "Switch all on"
+
+
+def test_mirror_metadata_leaves_private_notes_out(tmp_path):
+    import echo_studio
+
+    rec = _rec(Library(tmp_path / "data"))
+    assert echo_studio.mirror_metadata(rec) == {}
+    actions.add(rec, "Reservar sala", owner="Ana", context="para el jueves", note="solo para mí")
+    actions.add(rec, "Descartado")
+    actions.discard(rec, 1)
+    meta = echo_studio.mirror_metadata(rec)
+    assert [it["text"] for it in meta["action_items"]] == ["Reservar sala"]
+    item = meta["action_items"][0]
+    assert item["owner"] == "Ana" and item["context"] == "para el jueves"
+    assert "note" not in item and "solo para mí" not in json.dumps(meta, ensure_ascii=False)
