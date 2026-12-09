@@ -163,6 +163,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         self.collection_bar.files_dropped.connect(lambda name, paths: self.import_paths(paths, name or ""))
         self.collection_bar.recordings_dropped.connect(self._dropped_on_collection)
         self.collection_bar.menu_requested.connect(self._collection_context)
+        self.collection_bar.folder_dropped.connect(self._folder_dropped)
         self.tag_bar = TagBar()
         self.tag_bar.toggled.connect(self._toggle_tag)
         self.tag_bar.hide()
@@ -475,6 +476,8 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         mb = self.app_menu
         f = mb.addMenu("&File")
         self._act(f, "&Import audio…", self.import_dialog, "Ctrl+O", "import")
+        self._act(f, "Bring in a recording from another computer…", self.bring_in_dialog, None, "laptop")
+        self.a_copy_out = self._act(f, "Copy recording for another computer…", self.copy_out_selected, None, "laptop")
         self.a_export_text = self._act(f, "&Export transcript…", self.transcript.export_text, "Ctrl+E", "export")
         self.a_export_audio = self._act(f, "Export &audio…", self.export_audio, None, "export")
         self.a_bundle = self._act(f, "&Bundle…", self.bundle_selected, "Ctrl+Shift+B", "share")

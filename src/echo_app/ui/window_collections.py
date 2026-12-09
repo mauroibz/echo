@@ -1,4 +1,5 @@
-"""Collections in the window: opening one, filing recordings, and asking where a dropped batch goes."""
+"""Folders (collections) in the window: opening one, filing recordings, nesting folders, sending a
+folder to a work mirror, and asking where a dropped batch goes."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
-from .. import bundle, collections, extensions, importer
+from .. import bundle, carry, collections, extensions, importer, mirror, settings
 from .collections import CollectionDialog, IconPicker
 from .common import icon
 
@@ -33,7 +34,7 @@ class CollectionsMixin:
         """Called with every refresh: the bar's rows and counts, and back to the day to day when
         the open collection lost its last recording."""
         items = self.model.collections()
-        self.collection_bar.set_items(self.model.daily(), items)
+        self.collection_bar.set_items(self.model.daily(), items, self._folder_sent_to)
         if self.model._collection and self.model.collection() is None:
             self.open_collection(None)
 
@@ -64,26 +65,47 @@ class CollectionsMixin:
             return []
 
     def _collection_menu(self, menu: QMenu):
-        """"Move to collection" for the selection: each collection, a new one, and out of it."""
+        """"Move to folder" for the selection: each folder, indented under the one it is in, a new
+        one, and out of them."""
         recs = self._selected_recordings()
         if not recs:
             return
         here = {collections.clean(r.meta.collection) for r in recs}
-        m = menu.addMenu(icon("folder"), "Move to collection")
+        m = menu.addMenu(icon("folder"), "Move to folder")
         for c in self.model.collections():
-            a = m.addAction(c.name, lambda n=c.name: self.file_selected(n))
+            a = m.addAction("      " * c.depth + c.leaf, lambda n=c.name: self.file_selected(n))
+            a.setIcon(icon(*(collections.icon_parts(c.icon)[0] or "folder",
+                             collections.icon_parts(c.icon)[1] or "ink")))
             a.setEnabled(here != {c.name})
         if self.model.collections():
             m.addSeparator()
-        m.addAction("New collection…", self.file_selected_new)
+        m.addAction(icon("folder-plus"), "New folder…", self.file_selected_new)
         if here != {""}:
             m.addSeparator()
             m.addAction("Back to Recordings", lambda: self.file_selected(""))
 
+    def _ask_folder_name(self, title: str, inside: str = "", text: str = "") -> str:
+        """A folder's name from the user ("" when cancelled); a "/" in it makes folders inside folders."""
+        where = f"Inside “{inside}”. " if inside else ""
+        name, ok = QInputDialog.getText(self, title, f"{where}Name (Agency/Acme makes a folder inside another):",
+                                        text=text)
+        return collections.join(inside, name) if ok and collections.clean(name) else ""
+
     def file_selected_new(self):
-        name, ok = QInputDialog.getText(self, "New collection", "Name:")
-        if ok and collections.clean(name):
+        here = self.model.collection() or ""
+        name = self._ask_folder_name("New folder", here)
+        if name:
             self.file_selected(name)
+
+    def new_folder(self, inside: str = ""):
+        """A folder with nothing in it yet, to drag recordings to."""
+        name = self._ask_folder_name("New folder", inside)
+        if not name:
+            return
+        name = collections.make(self.library, name)
+        self.model.forget_collections()
+        self._update_collections()
+        self.show_message(f"Made “{name}”. Drag recordings onto it, or use Move to folder.")
 
     def file_selected(self, name: str):
         self.file_recordings(self._selected_recordings(), name)
@@ -102,6 +124,7 @@ class CollectionsMixin:
             self.list.setCurrentIndex(self.model.index(nearest))
         what = f"“{recs[0].meta.title}”" if n == 1 and len(recs) == 1 else f"{n} recordings"
         self.show_message(f"Moved {what} to “{name}”." if name else f"Moved {what} back to Recordings.")
+        self._mirror_changed([r.id for r in recs])  # a folder may send them to a mirror
 
     def _dropped_on_collection(self, name, ids: list):
         try:
@@ -110,8 +133,72 @@ class CollectionsMixin:
             return
         self.file_recordings(recs, name or "")
 
-    # ---- a collection's own menu ----
-    def _collection_context(self, name: str, pos):
+    def _folder_dropped(self, where, dragged: str):
+        """A folder dragged onto another goes inside it; onto Recordings, to the top."""
+        self._move_folder(dragged, collections.join(where or "", collections.leaf(dragged)))
+
+    def _move_folder(self, old: str, new: str) -> bool:
+        """Rename or move a folder with everything in it; where new recordings go, which folder is
+        open and the mirrors that chose it follow."""
+        new = collections.clean(new)
+        if not new or new == old:
+            return False
+        if collections.within(new, old) and not collections.same(new, old):
+            self.show_message("A folder cannot go inside itself.")
+            return False
+        was_open = self.model.collection()
+        dest = self.recorder_panel.destination()
+        target = new if collections.same(old, new) else collections.spelling(self.library, new)
+        collections.rename(self.library, old, new)
+        cfg, _ = settings.load()
+        if mirror.rename_folder(cfg, old, target):
+            settings.save(cfg)
+            self._mirror_configure()
+
+        def moved(name):
+            rest = collections.parts(name)[len(collections.parts(old)):]
+            return collections.join(target, collections.SEP.join(rest))
+
+        if dest and collections.within(dest, old):
+            self.recorder_panel.set_destination(moved(dest))  # new recordings follow the folder
+        self.model.forget_collections()
+        self.model.refresh()
+        if was_open is not None and collections.within(was_open, old):
+            self.model.set_collection(moved(was_open))
+        self._update_collections()
+        self.collection_bar.set_open(self.model.collection())
+        self.mirror_now()
+        return True
+
+    # ---- sending a folder to a work mirror ----
+    def _folder_sent_to(self, name: str) -> str:
+        """The mirrors (with a cloud on each row) a folder goes to, by its own choice or a parent's."""
+        return ", ".join(m.label() for m in self.model.tick_mirrors() if mirror.sends_folder(m, name))
+
+    def set_folder_sent(self, name: str, m: mirror.Mirror, on: bool):
+        cfg, _ = settings.load()
+        if not mirror.set_folder_sent(cfg, m, name, on):
+            return
+        settings.save(cfg)
+        self._mirror_configure()
+        self._update_collections()
+        c = collections.get(self.library, name)
+        n = len(c.recordings) if c is not None else 0
+        if on:
+            self.show_message(f"“{name}” and the folders inside it go to {m.label()}: {n} recording"
+                              f"{'s' if n != 1 else ''} now, and whatever you file there later.")
+            self.mirror_now()
+        else:
+            self.show_message(f"“{name}” no longer goes to {m.label()}. What was copied stays there; "
+                              "recordings switched on one by one still go.")
+
+    # ---- a folder's own menu ----
+    def _collection_context(self, name, pos):
+        if name is None:  # the Recordings row
+            m = QMenu(self)
+            m.addAction(icon("folder-plus"), "New folder…", lambda: self.new_folder(""))
+            m.exec(pos)
+            return
         c = collections.get(self.library, name)
         if c is None:
             return
@@ -121,13 +208,25 @@ class CollectionsMixin:
             "" if here else name))
         a.setCheckable(True)
         a.setChecked(here)
+        if not self.library.read_only:
+            for mm in self.model.tick_mirrors():
+                by = mirror.sends_folder(mm, c.name)
+                inherited = bool(by) and not collections.same(by, c.name)
+                a = m.addAction(icon("cloud-upload"), f"Send to {mm.label()}" + (f" (with “{by}”)" if inherited else ""))
+                a.setCheckable(True)
+                a.setChecked(bool(by))
+                a.setEnabled(not inherited)
+                a.triggered.connect(lambda on, mm=mm: self.set_folder_sent(c.name, mm, on))
         m.addSeparator()
         m.addAction(icon("share"), "Bundle…", lambda: self.bundle_collection(name))
         self._extension_actions(m, sorted(c.recordings, key=lambda r: r.meta.created), f"“{c.name}”")
-        m.addAction(icon("rename"), "Rename…", lambda: self.rename_collection(name))
+        m.addAction(icon("folder-plus"), "New folder inside…", lambda: self.new_folder(c.name))
+        m.addAction(icon("rename"), "Rename or move…", lambda: self.rename_collection(name))
         m.addAction("Icon…", lambda: self.pick_collection_icon(name))
         m.addSeparator()
-        m.addAction(icon("unlink"), "Move all back to Recordings…", lambda: self.dissolve_collection(name))
+        up = collections.parent(c.name)
+        m.addAction(icon("unlink"), f"Remove folder (contents to “{up}”)…" if up else "Remove folder…",
+                    lambda: self.dissolve_collection(name))
         m.exec(pos)
 
     # ---- icons ----
@@ -164,35 +263,43 @@ class CollectionsMixin:
             self.bundle_recordings(sorted(c.recordings, key=lambda r: r.meta.created), f"“{c.name}”", c.name)
 
     def rename_collection(self, name: str):
-        new, ok = QInputDialog.getText(self, "Rename collection", "Name:", text=name)
-        new = collections.clean(new)
-        if not ok or not new or new == name:
-            return
-        was_open = self.model.collection() is not None and collections.same(self.model.collection(), name)
-        collections.rename(self.library, name, new)
-        self.model.forget_collections()
-        if collections.same(self.recorder_panel.destination(), name):
-            self.recorder_panel.set_destination(new)  # new recordings follow the collection
-        self.model.refresh()
-        if was_open:
-            self.model.set_collection(new)
-        self._update_collections()
-        self.collection_bar.set_open(self.model.collection())
+        new, ok = QInputDialog.getText(self, "Rename or move folder",
+                                       "Name, with the folders it is in (Agency/Acme moves Acme into Agency):",
+                                       text=name)
+        if ok:
+            self._move_folder(name, new)
 
     def dissolve_collection(self, name: str):
         c = collections.get(self.library, name)
         if c is None:
             return
         n = len(c.recordings)
-        r = QMessageBox.question(self, "Move back to Recordings",
-                                 f"Move the {n} recording{'s' if n != 1 else ''} of “{c.name}” back to your "
-                                 "day-to-day list?\nNothing is deleted; the collection goes away.")
-        if r == QMessageBox.StandardButton.Yes:
-            collections.set_icon(self.library, name, "")
-            self.model.forget_collections()
-            self.file_recordings(c.recordings, "")
-            if collections.same(self.recorder_panel.destination(), name):
-                self.recorder_panel.set_destination("")  # or the next recording would bring it back
+        up = collections.parent(c.name)
+        where = f"“{up}”" if up else "your day-to-day list"
+        r = QMessageBox.question(self, "Remove folder",
+                                 f"Remove “{c.name}”? Its {n} recording{'s' if n != 1 else ''} and the folders "
+                                 f"inside it move to {where}.\nNothing is deleted.")
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        dest = self.recorder_panel.destination()
+        collections.dissolve(self.library, c.name)
+        cfg, _ = settings.load()
+        changed = False
+        for mm in mirror.configured(cfg):  # a mirror that chose it does not take its parent instead
+            if any(collections.same(x, c.name) for x in mm.collections):
+                changed = mirror.set_folder_sent(cfg, mm, c.name, False) or changed
+        if mirror.rename_folder(cfg, c.name, up) or changed:
+            settings.save(cfg)
+            self._mirror_configure()
+        if dest and collections.within(dest, c.name):
+            rest = collections.parts(dest)[len(collections.parts(c.name)):]
+            self.recorder_panel.set_destination(collections.join(up, collections.SEP.join(rest)))
+        self.model.forget_collections()
+        self.model.refresh()
+        if self.model._collection and self.model.collection() is None:
+            self.open_collection(up or None)
+        self._update_collections()
+        self.collection_bar.set_open(self.model.collection())
 
     # ---- importing a batch ----
     def import_asking(self, paths: list[Path]):
@@ -201,8 +308,8 @@ class CollectionsMixin:
         if not paths:
             return
         here = self.model.collection()
-        if here is not None:
-            self.import_paths(paths, here)
+        if here is not None or carry.looks_carried(paths):
+            self.import_paths(paths, here or "")
             return
         files = importer.expand(paths)
         if len(files) < ASK_FROM:

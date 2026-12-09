@@ -538,7 +538,7 @@ class RecorderPanel(QWidget):
         self.dest_btn.setText(f"Into {name}" if name else "Into Recordings")
         self.dest_btn.setIcon(icon(symbol or ("folder" if name else "audio-lines"),
                                    color or ("foam" if name else "on_deep_muted")))
-        self.dest_btn.setToolTip("Where new recordings are filed: your day-to-day list or a collection.\n"
+        self.dest_btn.setToolTip("Where new recordings are filed: your day-to-day list or a folder.\n"
                                  "Choose before you record; the choice stays until you change it.")
         self.dest_btn.setAccessibleName(f"New recordings go into {name or 'Recordings'}")
 
@@ -555,10 +555,11 @@ class RecorderPanel(QWidget):
             if not name and names:
                 m.addSeparator()
         m.addSeparator()
-        m.addAction("New collection…", self._new_destination)
+        m.addAction("New folder…", self._new_destination)
 
     def _new_destination(self):
-        name, ok = QInputDialog.getText(self, "New collection", "New recordings go into:")
+        name, ok = QInputDialog.getText(self, "New folder", "New recordings go into (Agency/Acme for a folder "
+                                                            "inside another):")
         if ok and collections.clean(name):
             self.set_destination(name)
 

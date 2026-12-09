@@ -88,8 +88,10 @@ def _cmd_list(args) -> int:
     if args.collection is not None:
         from . import collections
 
+        # A folder lists what is in the folders inside it too; "" lists the recordings in none.
         rows = [r for r in rows if (rec := lib.get(r["id"])) is not None
-                and collections.same(rec.meta.collection, args.collection)]
+                and (collections.within(rec.meta.collection, args.collection) if collections.clean(args.collection)
+                     else not collections.clean(rec.meta.collection))]
     if args.json:
         import json
 
@@ -150,6 +152,29 @@ def _cmd_tag(args) -> int:
     tags = rec.set_tags(tags)
     print(" ".join(f"#{t}" for t in tags) or "No tags.")
     return 0
+
+
+def _cmd_copy_out(args) -> int:
+    """Each recording to `--to`/<id>/, the way a mirror holds it, to carry to another computer's Echo."""
+    from . import carry
+    from .library import Library
+    from .settings import load
+
+    cfg, _ = load()
+    lib = Library(cfg.data_path)
+    failed = 0
+    for rid in args.ids:
+        rec = lib.get(rid)
+        if rec is None:
+            print(f"No recording {rid}", file=sys.stderr)
+            failed += 1
+            continue
+        try:
+            print(carry.copy_out(rec, Path(args.to)))
+        except (OSError, ValueError) as e:
+            print(f"{rid}: {e}", file=sys.stderr)
+            failed += 1
+    return 1 if failed else 0
 
 
 def _cmd_mirror(args) -> int:
@@ -482,6 +507,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id")
     s.add_argument("changes", nargs=argparse.REMAINDER, metavar="+TAG|-TAG")
     s.set_defaults(func=_cmd_tag)
+
+    s = sub.add_parser("copy-out", help="copy recordings to a folder, whole (audio, transcript, edits, "
+                                        "metadata), to bring into Echo on another computer: drop the folder "
+                                        "or a .zip of it on the window, or run echo-app import on it")
+    s.add_argument("ids", nargs="+", metavar="ID")
+    s.add_argument("--to", required=True, metavar="FOLDER", help="where each recording's folder is written")
+    s.set_defaults(func=_cmd_copy_out)
 
     s = sub.add_parser("export", help="write a transcript or linked set as text, Markdown, subtitles or JSON, "
                                       "or every recording as Markdown notes into a folder")

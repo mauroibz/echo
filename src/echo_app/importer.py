@@ -18,7 +18,7 @@ from typing import Callable, Iterable
 from . import features
 from .audio import ffmpeg
 from .fsutil import fsync_dir
-from .library import READY, Library, Recording
+from .library import READY, T_NONE, Library, Recording
 
 log = logging.getLogger(__name__)
 
@@ -279,12 +279,36 @@ def import_paths(lib: Library, paths: Iterable[Path],
                  auto_transcribe: bool | None = None, collection: str = "") -> list[Result]:
     """Import files and folders. `progress(i, n, path)` is called before each file and, while a
     video's sound is extracted, again as `progress(i, n, path, fraction)`. With `collection`, what
-    is imported is filed there (a file already in the library stays where it is)."""
+    is imported is filed there (a file already in the library stays where it is).
+
+    A recording another Echo copied out (a folder, or a .zip of it) is taken in whole by `carry`,
+    with its transcript, edits and folder, and is not transcribed again."""
+    from . import carry
+
     if auto_transcribe is None:
         auto_transcribe = features.auto_transcribe()
+    carried, paths, unpacked = carry.split(paths, lib)
+    try:
+        return _import(lib, carried, paths, progress, auto_transcribe, collection)
+    finally:
+        if unpacked:
+            carry.clean_unpacked(lib)
+
+
+def _import(lib: Library, carried: list[Path], paths: list[Path], progress, auto_transcribe: bool,
+            collection: str) -> list[Result]:
+    from . import carry
+
+    results = []
+    for folder in carried:
+        r = carry.take_in(lib, folder, collection)
+        if r.status == IMPORTED and auto_transcribe and r.recording and r.recording.transcript_status() == T_NONE:
+            from . import transcription
+
+            transcription.request(lib, r.recording, start_worker=False)  # copied before it was transcribed
+        results.append(r)
     files = expand(paths)
     hashes = library_hashes(lib)
-    results = []
     for i, f in enumerate(files):
         if progress:
             progress(i, len(files), f)

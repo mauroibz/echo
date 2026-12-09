@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from .. import importer
+from .. import carry, importer
 from ..index import Index, parse_people, parse_query
 from .common import run_task
 
@@ -99,9 +99,27 @@ class SearchImportMixin:
             return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Import audio or video", str(Path.home()),
-            "Audio and video (" + " ".join(f"*{e}" for e in sorted(importer.EXTENSIONS)) + ");;All files (*)")
+            "Audio and video (" + " ".join(f"*{e}" for e in sorted(importer.EXTENSIONS)) + ");;"
+            "A recording copied from another computer (*.zip);;All files (*)")
         if paths:
             self.import_asking([Path(p) for p in paths])
+
+    def bring_in_dialog(self):
+        """A recording another Echo copied out: its folder (or a folder holding several)."""
+        if self.library.read_only:
+            self.show_message("This is a mirror: import on a computer that writes to it.")
+            return
+        start = Path.home() / "Downloads"
+        folder = QFileDialog.getExistingDirectory(self, "The recording's folder, copied from another computer",
+                                                  str(start if start.is_dir() else Path.home()))
+        if not folder:
+            return
+        if not carry.looks_carried([Path(folder)]):
+            self.show_message("That folder has no recording copied from Echo in it. Choose the folder named "
+                              "like 2026-12-09T10-30-00_ab12, or the folder above it. For a .zip, drop it "
+                              "on the window or use Import audio.")
+            return
+        self.import_paths([Path(folder)])
 
     def import_paths(self, paths: list[Path], collection: str = ""):
         if self.library.read_only:

@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import locks
+from . import collections, locks
 from .fsutil import atomic_write_bytes, atomic_write_json, fsync_dir, read_json
 from .library import META as META_FILE
 from .library import MIRROR_MARKER, READY, T_DONE, Library, Recording, clean_tag, fold_tag, tag_category
@@ -170,8 +170,8 @@ def matching_tag(rec: Recording, m: Mirror) -> str | None:
     if m.check and fold_tag(m.check) in {fold_tag(t) for t in rec.meta.tags}:
         return m.check
     col = rec.meta.collection
-    if col and fold_tag(col) in {fold_tag(c) for c in m.collections}:
-        return f"collection:{col}"
+    if col and any(collections.within(col, c) for c in m.collections):
+        return f"collection:{col}"  # a folder sends the folders inside it too
     for rule in m.tags:
         if rule.strip() == ALL:
             return ALL
@@ -203,7 +203,7 @@ def reason(tag: str) -> str:
     if tag == ALL:
         return ""
     if tag.startswith("collection:"):
-        return f" (collection {tag.split(':', 1)[1]})"
+        return f" (folder {tag.split(':', 1)[1]})"
     return f" (#{tag})"
 
 
@@ -220,6 +220,45 @@ def is_mirror(folder: Path) -> bool:
 def device() -> str:
     """The machine a recording was copied from, as metadata.json names it."""
     return platform.node() or "unknown"
+
+
+def sends_folder(m: Mirror, name: str) -> str:
+    """The folder whose choice sends `name` to the mirror (itself or one it is in), or ""."""
+    return next((c for c in m.collections if collections.within(name, c)), "")
+
+
+def set_folder_sent(cfg, m: Mirror, name: str, on: bool) -> bool:
+    """Choose a folder (and so the folders inside it) for a mirror in the settings `cfg`, or take it
+    out; saved by the caller. False when the mirror is not in the settings."""
+    for raw in cfg.mirrors:
+        d = normalized(raw)
+        if d["folder"] != m.folder:
+            continue
+        cols = [c for c in d["collections"] if not collections.same(c, name)]
+        if on:
+            cols.append(collections.clean(name))
+        raw.update(d, collections=cols)
+        return True
+    return False
+
+
+def rename_folder(cfg, old: str, new: str) -> bool:
+    """A folder renamed or moved: the mirrors that chose it, or a folder inside it, follow. True when
+    the settings changed (saved by the caller)."""
+    changed = False
+    for raw in cfg.mirrors:
+        d = normalized(raw)
+        cols = []
+        for c in d["collections"]:
+            if collections.within(c, old):
+                rest = collections.parts(c)[len(collections.parts(old)):]
+                c = collections.join(new, collections.SEP.join(rest))
+                changed = True
+            if c and not any(collections.same(c, k) for k in cols):
+                cols.append(c)
+        if cols != d["collections"]:
+            raw.update(d, collections=cols)
+    return changed
 
 
 # ---- what goes in a recording's folder -----------------------------------------------------------

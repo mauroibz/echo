@@ -188,7 +188,7 @@ def test_rename_dissolve_and_the_last_recording_leaving(window, lib, monkeypatch
     window._select(b.id)
     menu = QMenu()
     window._collection_menu(menu)
-    assert [x.text() for x in menu.actions()[0].menu().actions() if x.text()] == ["Curso", "New collection…"]
+    assert [x.text() for x in menu.actions()[0].menu().actions() if x.text()] == ["Curso", "New folder…"]
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: (" Otra ", True))
     window.file_selected_new()
     assert lib.get(b.id).meta.collection == "Otra"
@@ -319,7 +319,7 @@ def test_new_recordings_go_where_chosen(window, lib, monkeypatch):
     assert settings.load()[0].record_collection == "IHSA"
     panel._fill_destinations()
     entries = [(a.text(), a.isChecked()) for a in panel.dest_menu.actions() if a.text()]
-    assert entries == [("Recordings (day to day)", False), ("IHSA", True), ("New collection…", False)]
+    assert entries == [("Recordings (day to day)", False), ("IHSA", True), ("New folder…", False)]
     panel.start()
     assert wait_until(lambda: panel.session is not None)
     rid = panel.session.rec.id
