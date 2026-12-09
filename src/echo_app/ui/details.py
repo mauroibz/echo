@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QCheckBox, QFrame, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from .. import export
+from ..library import RECORDING
+from ..mirror import OFF
 from . import theme
 
 
@@ -45,11 +48,20 @@ class DetailsPanel(QScrollArea):
         self._marker_sig = None
         # Where the recording stands in the mirror; the window sets these when it has one.
         self.mirror_of = None  # Recording -> [mirror.State], one per mirror that takes it
+        self.mirror_ticks = None  # Recording -> [(Mirror, State, ticked)], one per mirror with a checkbox
+        self.set_ticked = None  # (Recording, Mirror, bool) -> None
         self.open_folder = None  # Path -> None
         self.mirror = QWidget()
         ml = QVBoxLayout(self.mirror)
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(4)
+        self.mirror_boxes = QWidget()
+        self._box_layout = QVBoxLayout(self.mirror_boxes)
+        self._box_layout.setContentsMargins(0, 0, 0, 0)
+        self._box_layout.setSpacing(2)
+        self._boxes: list[QCheckBox] = []
+        self._ticks: list = []
+        ml.addWidget(self.mirror_boxes)
         self.mirror_text = QLabel()
         self.mirror_text.setWordWrap(True)
         self.mirror_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -105,11 +117,38 @@ class DetailsPanel(QScrollArea):
     def _show_mirror(self):
         rec = self.player.rec if self.player.linked is None else None
         states = self.mirror_of(rec) if self.mirror_of is not None and rec is not None else []
-        self.mirror.setHidden(not states)
+        ticks = self.mirror_ticks(rec) if self.mirror_ticks is not None and rec is not None \
+            and rec.meta.state != RECORDING else []
+        self._show_ticks(rec, ticks)
+        self.mirror.setHidden(not states and not ticks)
         self.mirror_text.setText("\n".join(s.text for s in states))
         # The button opens the first copy there is (several mirrors: the first one in Settings).
         self._mirror_folder = next((s.folder for s in states if s.folder is not None and s.folder.is_dir()), None)
         self.mirror_open.setVisible(self._mirror_folder is not None and self.open_folder is not None)
+
+    def _show_ticks(self, rec, ticks):
+        """A checkbox per mirror that takes the recordings you tick: "Send to Trabajo"."""
+        while len(self._boxes) < len(ticks):
+            box = QCheckBox()
+            box.setCursor(Qt.CursorShape.PointingHandCursor)
+            box.clicked.connect(lambda on, k=len(self._boxes): self._tick(k, on))
+            self._box_layout.addWidget(box)
+            self._boxes.append(box)
+        self._ticks = [(rec, m) for m, _state, _on in ticks]
+        for k, box in enumerate(self._boxes):
+            box.setVisible(k < len(ticks))
+            if k < len(ticks):
+                m, state, on = ticks[k]
+                box.setText(f"Send to {m.label()}")
+                # A collection or a tag sends it already: shown ticked, nothing to change by hand.
+                box.setChecked(on or state.kind != OFF)
+                box.setEnabled(on or state.kind == OFF)
+        self.mirror_boxes.setVisible(bool(ticks))
+
+    def _tick(self, k: int, on: bool):
+        if self.set_ticked is not None and k < len(self._ticks):
+            rec, m = self._ticks[k]
+            self.set_ticked(rec, m, on)
 
     def _open_mirror(self):
         if self._mirror_folder is not None and self.open_folder is not None:

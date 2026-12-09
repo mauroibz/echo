@@ -334,17 +334,30 @@ headings, the text, a link to the audio), into any folder such as an Obsidian va
 keep it up to date while Echo runs.
 
 **Mirrors: one place for every computer's meetings.** Settings → Mirrors lists folders that
-recordings are copied to, each with the tags that send a recording there. Use it to gather the
-meetings of several computers in one place and to hand chosen ones to another system:
+recordings are copied to. Each one copies either **every recording** (a backup) or **the recordings
+you choose**. Use it to gather the meetings of several computers in one place and to hand chosen
+ones to another system:
 
-| Folder | Tags | What it gets |
+| Name | Folder | Copies |
 |---|---|---|
-| `/mnt/homelab/echo` | `*` | every recording, from the desktop and the laptop alike |
-| `~/Drive/work/echo` | `exportar, client:` | the meetings you tag `exportar`, and every client's |
+| Homelab | `/mnt/homelab/echo` | every recording, from the desktop and the laptop alike |
+| Trabajo | `~/Mirrors/work-drive` | the ones you tick, every meeting in the collection Clientes, and every `client:` tag |
 
-`client:` takes any tag of that category, `client:Acme` only that client, and a tag you add by hand,
-such as `exportar`, the meetings you pick one by one. Tags on a person do not count; the recording
-itself must carry the tag.
+A mirror of chosen recordings can choose them three ways, together or alone:
+
+- **Ticked in the list.** Each recording gets a checkbox at the right of its title, one per such
+  mirror: tick it and the meeting goes. Details has the same box ("Send to Trabajo"), and the
+  right-click menu ticks a whole selection. A tick is a tag (`trabajo` unless you name another in
+  Settings), so it travels with the recording to your other computers and works from a terminal:
+  `echo-app tag ID +trabajo`.
+- **In a collection.** Every recording filed in the collections you check.
+- **With a tag.** `client:` takes any tag of that category, `client:Acme` only that client. Tags on
+  a person do not count; the recording itself must carry the tag.
+
+The checkbox tells the state at a glance: an empty box does not go, a ticked box went or is going,
+and a bare check means a collection or a tag sends it. Foam means copied, gray still to go (waiting
+for its transcript or for the next copy), amber that copying failed. A backup shows nothing on a
+row while all is well, only a waiting arrow or a warning.
 
 A mirror is laid out as Echo's own recordings folder, plus files for readers that are not Echo:
 
@@ -363,8 +376,8 @@ sets/                       the linked sets of the recordings there
 Several computers can copy into the same folder: recording ids never repeat across computers, and
 each Echo writes only its own recordings. A recording goes once it is transcribed and again whenever
 it changes (an edit, a new summary, a new title). **Nothing is ever removed from a mirror:**
-deleting a recording on your laptop to free space, or taking its tag off, leaves its copy where it
-is. To take a meeting out of a mirror, remove its tag and then delete its folder there by hand.
+deleting a recording on your laptop to free space, or unticking it, leaves its copy where it is. To
+take a meeting out of a mirror, untick it and then delete its folder there by hand.
 
 Some things stay on the computer that has them: your private notes on action items, Studio's Ask
 conversations, and voiceprints. Every file is renamed into place once complete and `metadata.json`
@@ -377,18 +390,18 @@ next copy would undo an edit: recording, importing, editing, tags and deleting a
 title bar says "mirror, read only". Its search index lives in this computer's cache, so a mirror on
 a read-only share works too.
 
-The list shows a small icon beside each recording a mirror takes: shared when it is copied, a
-circling arrow while a change waits, a clock until it is transcribed, a warning when copying failed
-(with several mirrors, the one that needs attention). Details (Ctrl+I) has a line per mirror saying
+A mirror of chosen recordings with no checkbox (only collections or tags) shows a small icon beside
+each recording it takes: shared when it is copied, a circling arrow while a change waits, a clock
+until it is transcribed, a warning when copying failed. Details (Ctrl+I) has a line per mirror saying
 when it was copied or why not, and a button that opens its folder. Echo copies while it runs (in
 the tray too) and goes over the whole library every ten minutes, which retries failures. A mirror's
 folder must exist: on a drive that is not mounted Echo says so and waits rather than filling an
 empty folder in its place, and it refuses a folder holding an Echo library that is not a mirror.
 `echo-app mirror` does one pass from a terminal or a timer, and `echo-app mirror --status --json`
-lists every mirror with the state of each recording it takes. `echo-app mirror --add FOLDER --tags
-"exportar, client:"` sets up a mirror without the window (a script or an assistant can), and
-`--remove FOLDER` stops one; a running window takes the change at its next pass, within ten
-minutes.
+lists every mirror with the state of each recording it takes. A script or an assistant can set
+mirrors up without the window: `echo-app mirror --add FOLDER --all` for a backup, or `--add FOLDER
+--name Trabajo --check trabajo --collections "Clientes" --tags "client:"` for chosen ones, and
+`--remove FOLDER` stops one; a running window takes the change at its next pass, within ten minutes.
 
 A homelab can be any folder this computer reaches: a mounted NFS or SMB share, `sshfs`, or a
 Syncthing folder. For Google Drive, use a local folder that a Drive client uploads (on Linux,
@@ -429,7 +442,8 @@ echo-app unlink ID                a set id dissolves the set; a recording id tak
 echo-app export ID [--format txt|md|srt|vtt|json] [--out PATH]   (ID may be a set's)
 echo-app export --all FOLDER [--audio link|copy|none] [--timestamps]   Markdown notes for a vault
 echo-app mirror [--status] [--force] [--json]   copy recordings to the mirror folders whose tags they carry
-echo-app mirror --add FOLDER --tags RULES       set up a mirror (--remove FOLDER stops one)
+echo-app mirror --add FOLDER --all | [--name N] [--check TAG] [--collections A,B] [--tags RULES]
+                                  set up a mirror: a backup, or the chosen ones (--remove FOLDER stops one)
 echo-app bundle ID... | --collection NAME [--parts transcript,summary,actions] [--timestamps] [--out FILE.zip|FILE.md]
                                   recordings (or sets) as Markdown for an assistant; printed without --out
 echo-app models download | status

@@ -13,16 +13,19 @@
 - [x] 1.6 Hooks `mirror_metadata` and `mirror_private`; Studio's event, action items and minutes,
       notes and Ask kept home; tests
 - [x] 1.7 Guide, design, sync, README, changelog
+- [x] 1.9 Backup or chosen recordings: a checkbox per mirror on each row, in Details and in the row
+  menu; collections; the Settings page as a list and a form; `--add` with `--all`, `--check`,
+  `--collections`; the first form still read; tests for each
 - [ ] 1.8 Real passes into the user's homelab and work Drive replica from two computers (needs the
       user's machines)
 
 ## Blocked
 
 - **1.8** needs the user's desktop, laptop, homelab share and synced work folder. On each computer,
-  Settings → Mirrors: the homelab folder with `*`, the work folder with `exportar, client:` (or the
-  tags in use). Tag one transcribed meeting with a summary `exportar`. Look for: the homelab gets
+  Settings → Mirrors: the homelab folder as a backup, the work folder as chosen recordings (ticked,
+  plus `client:`). Tick one transcribed meeting with a summary for the work folder. Look for: the homelab gets
   `recordings/<id>/` for every transcribed recording of both computers; the work folder only the
-  tagged one, with `actions.json` carrying no private note and no `ask.json` or
+  ticked one, with `actions.json` carrying no private note and no `ask.json` or
   `transcript.voices.json`; no `.*.tmp` file stays in either; the list shows the share icon and
   Details a line per mirror; deleting a meeting on the laptop leaves it on the homelab; and an Echo
   pointed at the homelab (Settings → Recordings folder, restart) lists both computers' meetings,

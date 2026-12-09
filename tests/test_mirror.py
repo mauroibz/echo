@@ -5,6 +5,7 @@ import hashlib
 import json
 
 import pytest
+from PySide6.QtWidgets import QMenu
 
 from echo_app import cli, mirror, settings
 from echo_app.fsutil import ReadOnlyError
@@ -29,7 +30,7 @@ def mirror_private(rec):
 
 
 def _all(path):
-    return [mirror.Mirror(str(path), ("*",))]
+    return [mirror.Mirror(str(path), everything=True)]
 
 
 @pytest.fixture
@@ -42,18 +43,35 @@ def setup(tmp_path):
 
 def test_rules_and_matching(tmp_path):
     rec = _rec(Library(tmp_path / "data"))
+    M = mirror.Mirror
     assert mirror.parse_rules("#Exportar, client:, exportar\nclient:Acme ") == ["Exportar", "client:", "client:Acme"]
     assert mirror.parse_rules("exportar, *") == ["*"]
-    assert mirror.matching_tag(rec, ["*"]) == "*"
+    assert mirror.matching_tag(rec, M("/b", everything=True)) == "*"
     rec.set_tags(["nota", "Client:Globex"])
-    assert mirror.matching_tag(rec, ["exportar", "client:"]) == "Client:Globex"
-    assert mirror.matching_tag(rec, ["client:acme"]) is None
+    assert mirror.matching_tag(rec, M("/w", ("exportar", "client:"))) == "Client:Globex"
+    assert mirror.matching_tag(rec, M("/w", ("client:acme",))) is None
     rec.set_tags(["Exportár"])
-    assert mirror.matching_tag(rec, ["exportar"]) == "Exportár"
-    assert mirror.matching_tag(rec, ["export"]) is None  # a rule is a whole tag, not a prefix
+    assert mirror.matching_tag(rec, M("/w", ("exportar",))) == "Exportár"
+    assert mirror.matching_tag(rec, M("/w", ("export",))) is None  # a rule is a whole tag, not a prefix
+    work = M("/w", ("client:",), "Trabajo", check="trabajo", collections=("Entrevistas",))
+    assert mirror.matching_tag(rec, work) is None and not mirror.checked(rec, work)
+    mirror.set_checked(rec, work, True)
+    assert rec.meta.tags == ["Exportár", "trabajo"] and mirror.matching_tag(rec, work) == "trabajo"
+    mirror.set_checked(rec, work, False)
+    assert rec.meta.tags == ["Exportár"]
+    rec.update(collection="entrevistas")
+    assert mirror.matching_tag(rec, work) == "collection:entrevistas"
+    assert mirror.reason("collection:entrevistas") == " (collection entrevistas)"
+    assert mirror.check_tag("Trabajo Surus") == "trabajo surus"
     cfg = settings.Settings(mirrors=[{"folder": "/x", "tags": ["*"]}, {"folder": "", "tags": ["a"]},
-                                     {"folder": "/y", "tags": []}])
-    assert mirror.configured(cfg) == [mirror.Mirror("/x", ("*",))]
+                                     {"folder": "/y", "tags": []},
+                                     {"folder": "/z/work-drive", "tags": ["exportar", "client:"]},
+                                     {"name": "Trabajo", "folder": "/t", "everything": False, "check": "trabajo",
+                                      "collections": ["Entrevistas"], "tags": []}])
+    assert mirror.configured(cfg) == [
+        M("/x", (), "x", everything=True),  # the first form: "*" was everything
+        M("/z/work-drive", ("client:",), "work-drive", check="exportar"),  # and its first plain tag the tick
+        M("/t", (), "Trabajo", check="trabajo", collections=("Entrevistas",))]
 
 
 def test_a_recording_is_copied_in_echos_own_layout(setup):
@@ -226,7 +244,7 @@ def test_status_in_several_mirrors(setup, tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     rec = _rec(library)
-    mirrors = [mirror.Mirror(str(dest), ("*",)), mirror.Mirror(str(work), ("exportar",))]
+    mirrors = [mirror.Mirror(str(dest), everything=True), mirror.Mirror(str(work), check="exportar")]
     status = mirror.Status(library)
     assert [s.kind for s in status.all_of(rec, mirrors)] == [mirror.PENDING]
     mirror.sync(library, mirrors)
@@ -293,43 +311,80 @@ def test_cli_sets_up_mirrors(setup, tmp_path, capsys):
     library, dest = setup
     rec = _rec(library)
     rec.set_tags(["Client:Acme"])
+    backup = tmp_path / "backup"
+    backup.mkdir()
     settings.save(settings.Settings(data_dir=str(library.data_dir)))
-    assert cli.main(["mirror", "--add", str(dest)]) == 2  # no tags
-    assert cli.main(["mirror", "--add", str(tmp_path / "missing"), "--tags", "*"]) == 2
-    assert cli.main(["mirror", "--add", str(library.data_dir), "--tags", "*"]) == 2
-    assert cli.main(["mirror", "--add", str(dest), "--tags", "exportar"]) == 0
-    assert cli.main(["mirror", "--add", str(dest) + "/", "--tags", "exportar, #client:"]) == 0  # retagged, once
-    assert settings.load()[0].mirrors == [{"folder": str(dest), "tags": ["exportar", "client:"]}]
+    assert cli.main(["mirror", "--add", str(dest)]) == 2  # nothing said about what goes
+    assert cli.main(["mirror", "--add", str(tmp_path / "missing"), "--all"]) == 2
+    assert cli.main(["mirror", "--add", str(library.data_dir), "--all"]) == 2
+    assert cli.main(["mirror", "--add", str(backup), "--all", "--name", "Homelab"]) == 0
+    assert cli.main(["mirror", "--add", str(dest), "--check", "exportar"]) == 0
+    assert cli.main(["mirror", "--add", str(dest) + "/", "--name", "Trabajo", "--check", "Trabajo",
+                     "--collections", "Entrevistas", "--tags", "#client:"]) == 0  # changed, kept once
+    assert "Trabajo" in capsys.readouterr().out
+    assert settings.load()[0].mirrors == [
+        {"name": "Homelab", "folder": str(backup), "everything": True, "check": "", "collections": [], "tags": []},
+        {"name": "Trabajo", "folder": str(dest), "everything": False, "check": "trabajo",
+         "collections": ["Entrevistas"], "tags": ["client:"]}]
     assert cli.main(["mirror"]) == 0 and (dest / "recordings" / rec.id / "metadata.json").is_file()
+    assert (backup / "recordings" / rec.id / "metadata.json").is_file()
+    capsys.readouterr()
+    assert cli.main(["mirror", "--status", "--json"]) == 0
+    work = json.loads(capsys.readouterr().out)["mirrors"][1]
+    assert work["name"] == "Trabajo" and work["check"] == "trabajo" and work["recordings"][0]["state"] == "synced"
     assert cli.main(["mirror", "--remove", str(tmp_path / "other")]) == 2
     assert cli.main(["mirror", "--remove", str(dest)]) == 0
-    assert settings.load()[0].mirrors == [] and (dest / "recordings" / rec.id).is_dir()
+    assert len(settings.load()[0].mirrors) == 1 and (dest / "recordings" / rec.id).is_dir()
     capsys.readouterr()
 
 
-def test_settings_page_checks_folders(qapp, lib, tmp_path):
-    from echo_app.ui.dialogs import SettingsDialog
+def test_settings_page_backup_and_chosen(qapp, lib, tmp_path):
+    from PySide6.QtCore import Qt
+
+    from echo_app.ui.dialogs import MirrorPage, SettingsDialog
 
     dlg = SettingsDialog(False)
     page = dlg.mirror
-    page._add_row(str(tmp_path / "nowhere"), "*")
+    page.add_mirror(str(tmp_path / "nowhere"))
     dlg.accept()
     assert "is not there" in dlg.note.text() and settings.load()[0].mirrors == []
-    page.table.removeRow(0)
+    page._remove()
     (tmp_path / "homelab").mkdir()
     (tmp_path / "work").mkdir()
-    page._add_row(str(tmp_path / "homelab"), "*")
-    page._add_row(str(tmp_path / "work"), "exportar, #client:")
+    page.add_mirror(str(tmp_path / "homelab"))  # a backup by default
+    page.add_mirror(str(tmp_path / "work"))
+    page.name.setText("Trabajo")
+    page.chosen.setChecked(True)
+    assert page.use_check.isChecked() and page.check.isEnabled()
+    page.check.setText("")  # left empty: the name's tag
+    page.tags.setText("#client:")
     dlg.accept()
-    assert settings.load()[0].mirrors == [{"folder": str(tmp_path / "homelab"), "tags": ["*"]},
-                                          {"folder": str(tmp_path / "work"), "tags": ["exportar", "client:"]}]
+    assert settings.load()[0].mirrors == [
+        {"name": "homelab", "folder": str(tmp_path / "homelab"), "everything": True, "check": "",
+         "collections": [], "tags": []},
+        {"name": "Trabajo", "folder": str(tmp_path / "work"), "everything": False, "check": "trabajo",
+         "collections": [], "tags": ["client:"]}]
+    # Collections are offered by name; the first form of a mirror reads as a backup and a tick.
+    page = MirrorPage([{"folder": str(tmp_path / "work"), "tags": ["exportar", "client:"]}], lib.data_dir,
+                      ["Entrevistas", "Curso"])
+    assert page.chosen.isChecked() and page.check.text() == "exportar" and page.tags.text() == "client:"
+    page.collections.item(0).setCheckState(Qt.CheckState.Checked)
+    page.use_check.setChecked(False)
+    assert page.values()[0] | {} == {"name": "work", "folder": str(tmp_path / "work"), "everything": False,
+                                    "check": "", "collections": ["Entrevistas"], "tags": ["client:"]}
+    page.tags.setText("")
+    page.collections.item(0).setCheckState(Qt.CheckState.Unchecked)
+    with pytest.raises(ValueError, match="say what"):
+        page.values()
 
 
-def test_window_copies_and_says_so(window, lib, tmp_path):
-    dest = tmp_path / "work"
+def test_window_ticks_copies_and_says_so(window, lib, tmp_path):
+    dest, backup = tmp_path / "work", tmp_path / "homelab"
     dest.mkdir()
+    backup.mkdir()
     cfg = settings.load()[0]
-    cfg.mirrors = [{"folder": str(dest), "tags": ["exportar"]}]
+    cfg.mirrors = [{"name": "Trabajo", "folder": str(dest), "everything": False, "check": "trabajo"},
+                   {"name": "Homelab", "folder": str(backup), "everything": True}]
     settings.save(cfg)
     window._mirror_configure()
     window._mirror_timer.setInterval(100)
@@ -338,15 +393,31 @@ def test_window_copies_and_says_so(window, lib, tmp_path):
     window._select(rec.id)
     window.show_details(True)
     pump(100)
-    assert window.details.mirror.isHidden()  # no mirror takes it: nothing to say
-    rec.set_tags(["exportar"])
-    window._refresh()
+    (box,) = [b for b in window.details._boxes if b.isVisibleTo(window.details)]
+    assert box.text() == "Send to Trabajo" and not box.isChecked()
+    box.click()  # ticked in Details
+    assert lib.get(rec.id).meta.tags == ["trabajo"]
     folder = dest / "recordings" / rec.id
-    assert wait_until(lambda: (folder / "metadata.json").exists(), 10)
-    assert wait_until(lambda: [s.kind for s in window.model.mirror_states(lib.get(rec.id))] == [mirror.SYNCED], 5)
+    assert wait_until(lambda: (folder / "metadata.json").exists() and (backup / "recordings" / rec.id).is_dir(), 10)
+    assert wait_until(lambda: [s.kind for s in window.model.mirror_states(lib.get(rec.id))]
+                      == [mirror.SYNCED, mirror.SYNCED], 5)
     window._refresh()
-    assert not window.details.mirror.isHidden() and "work: copied at" in window.details.mirror_text.text()
-    assert window.details.mirror_open.isVisibleTo(window.details)
+    assert "Trabajo: copied at" in window.details.mirror_text.text() and box.isChecked()
+    assert window.model.mirror_mark(lib.get(rec.id)).kind == mirror.OFF  # a copied backup says nothing on the row
+    # Unticked on the row: the tag goes, the copy stays.
+    idx = window.model.index(window.model.row_of(rec.id), 0)
+    (rect,) = window.delegate.mirror_boxes(window.list.visualRect(idx), 1)
+    assert window._mirror_click(idx, rect.center())
+    assert lib.get(rec.id).meta.tags == [] and folder.is_dir()
+    assert "stays there" in window.toast.text()
+    rec2 = _rec(lib, "Dos")
+    window._refresh()
+    menu = QMenu()
+    window._mirror_menu(menu, [lib.get(rec.id), lib.get(rec2.id)])
+    (action,) = menu.actions()
+    assert action.text() == "Send to Trabajo" and not action.isChecked()
+    action.trigger()
+    assert all("trabajo" in lib.get(r.id).meta.tags for r in (rec, rec2))
 
 
 def test_window_over_a_mirror_is_read_only(qapp, tmp_path, monkeypatch):

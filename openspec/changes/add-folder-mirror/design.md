@@ -33,6 +33,14 @@
   file's size, modification time and hash, so audio is copied again only when it changes.
 - Files a recording no longer has (a reverted edit) are removed from its copy; the archive rule is
   about recordings, not about stale files inside one.
+- Settings asked for tag rules per folder; that read as a syntax to learn. A mirror is now a
+  backup (every recording) or the chosen ones: ticked with a checkbox on each row, in collections,
+  or with tags. The tick is a tag (the mirror's name unless set), so it needs no new field in
+  `meta.json`, syncs between computers and works from `echo-app tag`. Settings keeps the first form
+  readable (`*` → backup, first plain tag → the tick). A backup marks a row only when it needs a look:
+  on every row the mark would say nothing.
+- `echo-app mirror --add` takes `--all`, `--name`, `--check`, `--collections` and `--tags`, so an
+  assistant sets up both kinds without the window.
 - A recording folder removed from the mirror whole, after it was copied, is not written back while
   the recording is unchanged (the ledger marks it `away`). The Drive setup this was built for
   uploads the mirror with `rclone copy` and then deletes uploaded folders to save local space;
