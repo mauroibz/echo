@@ -75,7 +75,8 @@ is underlined in the editor and can be undone, and is conservative: never single
 Because it runs in the UI process in milliseconds, a new alias is applied to existing
 transcripts immediately, without re-transcribing and without asking.
 
-*Layer C, a personal adapter (model layer, long term).* PEFT is already in the environment.
+*Layer C, a personal adapter (model layer, long term).* PEFT would have to come back (it left
+with `add-transcribe-2`).
 Training a small LoRA on the user's own corrected transcripts is feasible on the same 8 GB GPU
 and is the only way to fix systematic errors (an accent, a recurring domain) that prompting
 cannot. It needs hours of corrected audio, and the model text and edited text that Echo already
@@ -275,7 +276,8 @@ than turning it into a note-taking platform, and most reuse existing pieces.
 
 ## Decisions made
 
-- **Quality over throughput.** One model, tuned per device. No alternative engines or smaller
+- **Quality over throughput.** Revisited 2026-12-24 with numbers: the large model on a GPU, its
+  small sibling on the processor (`add-transcribe-2`). Until then: one model, tuned per device. No alternative engines or smaller
   models; if the CPU profile proves too slow, that is revisited later with numbers.
 - **Windows: microphone first.** "Computer audio" on Windows is a follow-up change that needs a
   tester with a Windows machine.
@@ -334,6 +336,7 @@ no folder yet; it waits for the dictionary to be in daily use. Summaries are Ech
 | 9 | `add-extension-screens` | product | archived |
 | 9 | `add-extension-choice` | product | archived |
 | 9 | `add-naming-jump` | product | archived |
+| 10 | `add-transcribe-2` | AI | archived |
 
 The open items are listed under "Blocked" in each change's `tasks.md`, with what a person has
 to run and look for.

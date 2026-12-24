@@ -59,7 +59,7 @@ user's recordings in place unless the user explicitly asks to delete them.
 `echo-app doctor` SHALL report pass, warn or fail for each prerequisite: PipeWire capture
 tool, ffmpeg and the decoders needed for supported import formats, interpreter version,
 lockfile sync, free disk space in the data directory, and, when the full profile is
-installed, GPU visibility, Hugging Face credentials and presence of the pinned model
+installed, GPU visibility and presence of the pinned model
 revisions. Each non-passing line SHALL state how to fix it. The command SHALL exit non-zero
 when any check fails.
 

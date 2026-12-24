@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Spanish transcription powered by <a href="https://huggingface.co/surus-ai/cohere-transcribe-spanish-MegaASR"><b>SURUS</b></a>
+  Spanish transcription on your own computer with <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0"><b>Cohere Transcribe 2</b></a>
 </p>
 
 <p align="center">
@@ -21,8 +21,8 @@ interviews, meetings, calls, hours of voice notes. It records, transcribes and t
 speakers apart on your computer, on an NVIDIA or AMD graphics card or on the processor.
 Nothing is uploaded: after a one-time model download it works offline.
 
-Its Spanish transcription uses **SURUS's MegaASR adapter**, a Spanish fine-tune of Cohere
-Transcribe made by [SURUS](https://huggingface.co/surus-ai).
+It transcribes with Cohere Transcribe 2, the large model on a graphics card and the small one
+(Nano) on the processor, and corrects the names of people and products it knows by their sound.
 
 ## What it does
 
@@ -96,22 +96,17 @@ root and touches only the cloned folder and your home. Every package comes hash-
 `uv.lock` as a prebuilt wheel, and nothing goes into the system Python.
 
 **For transcription** you need one of: an NVIDIA card from the RTX 30 series on with 6 GB or
-more (an hour in about a minute), or any 64-bit processor with 8 GB of RAM (an hour in five to
+more (an hour in about a minute), or any 64-bit processor with 8 GB of RAM (an hour in three to
 ten minutes on a recent desktop). AMD cards with ROCm are supported by the installer but not yet
 tested. The installer picks the right build and says which; `--with-transcription=cuda`, `=rocm`
-or `=cpu` chooses. Count on about 5 GB of disk for the model and 1 to 5 GB for the libraries.
+or `=cpu` chooses. Count on 5.2 GB of disk for the models with a
+graphics card or 0.9 GB without, and 1 to 5 GB for the libraries.
 
 ### The transcription model
 
-The models are free, but you accept their terms on Hugging Face first:
-
-1. Sign in to [Hugging Face](https://huggingface.co) and accept the terms of
-   [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) and of
-   [SURUS's Spanish adapter](https://huggingface.co/surus-ai/cohere-transcribe-spanish-MegaASR).
-2. Create a read token at <https://huggingface.co/settings/tokens>.
-3. Open Echo: the welcome screen asks for the token and downloads the model (about 4.3 GB). It is
-   also under Help → Transcription model. From a terminal: `hf auth login`, then
-   `echo-app models download`.
+The models are free and need no account. The welcome screen downloads them (5.2 GB with a graphics
+card, 0.9 GB on the processor); it is also under Help → Transcription model, or run
+`echo-app models download`.
 
 Model versions are pinned, and only weights and configuration are downloaded, never code.
 
@@ -148,11 +143,9 @@ each past change is in `openspec/changes/archive/`. Updating dependencies is del
 
 ## Credits
 
-**Spanish speech recognition by [SURUS](https://huggingface.co/surus-ai).** Echo transcribes
-Spanish with SURUS's
-[MegaASR adapter](https://huggingface.co/surus-ai/cohere-transcribe-spanish-MegaASR)
-(Apache-2.0) on top of [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026)
-(Apache-2.0).
+Speech recognition by Cohere Labs:
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and
+[Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Apache-2.0).
 
 Also: speech detection by Silero VAD (MIT); speaker models from WeSpeaker (Apache-2.0) and
 pyannote (MIT); icons from [Lucide](https://lucide.dev) (ISC); common Spanish words from

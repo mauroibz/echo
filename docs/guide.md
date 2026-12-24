@@ -189,7 +189,7 @@ itself, leave that to it: a second upload of the same folder to Drive makes two 
 **Transcription.** New recordings and imports are transcribed automatically; progress and time
 left show in the list, and you can keep recording and editing meanwhile. Speech is split at
 natural pauses into passages and paragraphs, with punctuation and accents. A recent graphics card
-transcribes an hour of audio in about a minute; a recent desktop processor in five to ten.
+transcribes an hour of audio in about a minute; a recent desktop processor in three to ten.
 
 **Read and edit.** Click a recording. Edits save automatically and are never overwritten by a
 new transcription. Copy with Ctrl+Shift+C or the Copy button (Ctrl+Alt+C with passage times),
@@ -210,8 +210,7 @@ Details and the list count them (⚑). Editing a passage clears its mark.
 **Other languages.** Spanish is the default. The transcript's menu (⋯ → Language) sets a
 recording's language and transcribes it again; Settings → Transcription language changes the
 default. The model handles Arabic, Chinese, Dutch, English, French, German, Greek, Italian,
-Japanese, Korean, Polish, Portuguese and Vietnamese too; the Spanish adapter is used for Spanish
-only.
+Japanese, Korean, Polish, Portuguese and Vietnamese too.
 
 ## Who said what
 
@@ -277,9 +276,12 @@ Transcribing again finds the speakers afresh.
 **Dictionary.** When you correct a name in a transcript ("zurus" to "Surus"), a small suggestion
 under the text offers to add it to the dictionary; one click, and Echo spells it that way in new
 transcripts and fixes the old spelling in existing ones. Corrections Echo makes are underlined;
-right-click one to undo it. "Not this word" stops the suggestion for good. Names typed into a
+right-click one to undo it. A name needs entering once: words that sound like it are corrected
+however they were spelled, and undoing one of those keeps that word as it is in every recording.
+"Not this word" stops the suggestion for good. Names typed into a
 title are suggested the same way. The line in Details, "Who is speaking, what about", is
-optional context for that recording. Settings → Dictionary lists everything for removing or
+optional; the names in it are listened for and corrected in that recording too, and Echo Studio
+fills it with the attendees of the calendar event. Settings → Dictionary lists everything for removing or
 merging, and imports a list from a text file.
 
 **People.** The People button at the top of the sidebar (Ctrl+Shift+P), or "Open profile" on a
@@ -471,7 +473,7 @@ echo-app import PATH... [--collection NAME]   import audio or video files, or fo
                                   a recording copied out on another computer (folder or .zip) comes in whole
 echo-app import --watch [FOLDER...] [--interval S]   keep importing new files (default: watched folders)
 echo-app transcribe ID|FILE|FOLDER... | --all [--wait] [--again] [--format F [--out PATH]]
-                  [--timeout S] [--json] [--no-adapter] [--context TEXT] [--language CODE]
+                  [--timeout S] [--json] [--context TEXT] [--language CODE]
 echo-app info ID [--json]         one recording: transcript state, progress, speakers, files
 echo-app cancel ID
 echo-app copy-out ID... --to FOLDER   copy recordings whole, to bring into Echo on another computer
@@ -774,7 +776,7 @@ syncing the data folder, and using it on two computers, is described in [sync.md
 
 Start with Help → Check setup, or `echo-app doctor`. It checks PipeWire and whether it owns the
 audio devices, ffmpeg and its decoders, the libraries the window needs, the Python environment,
-disk space, the GPU, the Hugging Face login and the model files, and gives the command for your
+disk space, the GPU and the model files, and gives the command for your
 distribution that fixes whatever fails (including Ubuntu 22.04, where PulseAudio still owns
 audio, and X11 sessions missing `libxcb-cursor0`).
 

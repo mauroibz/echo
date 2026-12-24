@@ -208,12 +208,20 @@ folder has subfolders nobody meant as collections, and one level only for the sa
 
 ## Transcription
 
-Model: [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026)
-(2 B parameters, about 4.2 GB in bf16) with the
-[Surus Spanish LoRA adapter](https://huggingface.co/surus-ai/cohere-transcribe-spanish-MegaASR)
-through PEFT. Both are pinned to commit hashes in `src/echo_app/models.py`, loaded from
-safetensors only, without `trust_remote_code`, and with the Hugging Face hub offline at run
-time.
+Models: [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (2 B
+parameters, 4.3 GB) on a graphics card, and its
+[Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (0.9 GB) on the processor.
+Both are pinned to commit hashes in `src/echo_app/models.py`, loaded from safetensors only,
+without `trust_remote_code`, and with the Hugging Face hub offline at run time. Neither needs an
+account. A GPU profile downloads both, because the worker falls back to the processor.
+
+They replaced Cohere Transcribe 1 with a Spanish LoRA on 2026-12-24. On three recordings (31,439
+words), taking the large model as the reference, Nano differs in 8.3% of the words, the previous
+model in 15.1%, Qwen3-ASR 1.7B in 15.5% and Nemotron 3.5 streaming in 19 to 20%. There is no
+human transcript, so this ranks closeness to the large model, not accuracy.
+
+The previous model also dropped speech without a flag. On one 12-minute call it wrote 1,598 words
+where the large model wrote 2,429 and the small one, on the processor, 2,422.
 
 1. ffmpeg decodes the audio (honoring crop) to 16 kHz mono.
 2. silero-vad finds speech (threshold 0.4, 300 ms minimum silence, 100 ms padding).
@@ -228,31 +236,21 @@ time.
 Each recording has a language (`meta.json`, else the default in settings), stored in the request
 and the transcript. The model's tokenizer has tokens for about 180 languages, but the pinned
 processor accepts 14; `models.PROCESSOR_LANGUAGES` mirrors that list so the window can offer it
-without importing transformers, and a test compares the two. The Spanish adapter is applied to
-Spanish only, Spanish and English have a style sentence, and the others get only the dictionary's
-context. Chinese and Japanese passages are joined without spaces and their words are counted as
+without importing transformers, and a test compares the two. Chinese and Japanese passages are joined without spaces and their words are counted as
 two characters each for the short-output check.
 
-The model's decoder accepts text in its context slot, though the model card does not say so.
-Echo puts a style sentence there ("El texto que sigue está escrito en español correcto, con
-mayúsculas, tildes y signos de puntuación."). In one 102-passage test chapter it cut the
-passages transcribed without punctuation from 48 to 1. Naming people and terms there also fixes
-their spelling. If a passage comes back implausibly short (under 0.4 words per second), it is
-retried with the style sentence only, then with no context, so context can never silently drop
-speech. The same happens when the model was very unsure of a passage (mean token log-probability
-below -0.5; ordinary passages measured -0.01 to -0.17): with the dictionary's sentence in the
-context, one 8-second passage came back as a confident-sounding fragment ("Debido a que no se
-puede", -1.17) that had enough words to pass the first check, and the retry recovered the
-sentence. The more confident text is kept, unless it is a loop: the same one to three words six
-or more times running. A meeting on 2026-10-28 had one word and a period forty times where
-another run wrote the sentence, and an unsure passage whose retry, "Y, y, y, y, …", won for being more
-confident and no shorter. A phrase of four to eight words four or more times running is a loop
-too, and so is more than 8 words a second (fast Spanish is about 4): on a call of 2026-12-03 a
-2.6 s turn on a speakerphone came back as a six-word phrase ending in an attendee's name nine
-times. Over the 11,185 passages of the user's library these two rules caught 31 more, all of
-them loops, many of them the context sentence's names or the style sentence itself. A loop is
-retried like a short passage, a retry that loops is never kept, and one that stays is cut down
-to two repetitions and flagged `loop`.
+The model takes no context text. Known names reach it as a push on the decoder's scores instead
+(see Dictionary). A passage that comes back implausibly short (under 0.4 words per second), as a
+loop, or without confidence (mean token log-probability below -0.5; the median passage measures
+-0.06 and one in a hundred -0.75) is transcribed again without the push, so a name can never
+silently drop speech. The log-probability is the model's own, before the push.
+
+A loop is the same one to three words six or more times running, a phrase of four to eight words
+four or more times, or more than 8 words a second (fast Spanish is about 4). One that stays gets
+a beam search and then a run that detects the language: over 635 passages the large model looped
+three times, and each of the two undid one. A retry that loops is never kept, and a loop that
+stays is cut down to two repetitions and flagged `loop`. Short passages get no such retries: of 22,
+none gained speech, and other models heard next to nothing in most of them.
 
 Each passage in `transcript.json` (version 2) carries `flags` and its `logprob`: `retried`
 (the kept text came from a retry), `short` (still short after the retries), `loop` (see above)
@@ -266,17 +264,38 @@ still the model's, using the same alignment as the margin, so editing it clears 
 `~/.config/echo/glossary.toml` holds people and terms, each with a canonical spelling,
 aliases and when it was last used. It is applied in two layers, both driven by the app:
 
-- **In the model.** Every request builds a context sentence: the recording's optional line
-  ("who is speaking, what about"), then "Personas: … Términos: …" with the most recently used
-  entries first, cut at about 120 tokens. It is stored in `transcribe.requested`, so the worker
-  needs nothing new, and recorded in the transcript. The short-output retry described above is
-  the safety net against a sentence that breaks a passage.
+- **In the model.** Every request carries names: those in the recording's optional line ("who is
+  speaking, what about", which the calendar fills with the attendees), then the entries, most
+  recently used first, 60 at most. The decoder's scores are raised along their spelling (7 for
+  the large model, 4 for the small, half on a name's first token). Only words the tokenizer
+  splits in three or more pieces are pushed, and no common first name: the model spells those
+  unaided, and pushing them turned nicknames into full names. The names are recorded in the
+  transcript.
 - **After the model.** The corrector replaces recorded aliases, and multi-word names within a
-  0.9 similarity ratio, in a copy (`transcript.corrected.json`), logging each replacement so
+  0.9 similarity ratio, and words that sound like a known name (below), in a copy (`transcript.corrected.json`), logging each replacement so
   the editor underlines it and can undo it; undone spots are kept in that file and never
   corrected again. A single common word is never replaced. It runs in the worker after each
   job and in the window whenever the dictionary changed, so a new alias reaches old
   transcripts without re-transcribing. It never runs on text the user edited.
+
+A name the model does not know comes back spelled differently each time, so aliases never catch up:
+one such name had 17 spellings in 56 recordings. `sounds.py` turns a word into what a Spanish
+speaker hears (b and v, s and z, "hui", "güi" and an English "wi" are the same) and counts the
+sounds that differ. A capitalized word within 0.175 of one known name, starting with the same
+sound, becomes that name. Common words, common first names (`data/es_names.txt`), known names,
+acronyms, names of fewer than five sounds, and words equally near two names are left alone. Undoing
+one of these puts the word in the entry's `never` list, which holds in every recording. The heard
+spelling is not stored as an alias, since the sound finds it again.
+
+Measured on the 27 mentions of that name in three recordings, right after each step:
+
+| | Model alone | Sound only | Push only | Both |
+|---|---|---|---|---|
+| Large, GPU | 1 | 19 | 11 | 22 |
+| Small | 0 | 21 | 6 | 24 |
+
+On 8,600 words of seven other calls both steps together put in a doubtful name about four times
+with the large model and none with the small one. The limits were set on the first three recordings.
 
 Entries are learned, not typed. On each save of an edit, the edited words are aligned with the
 model's (difflib on folded words). A replacement of one to three words is offered as a chip
@@ -285,10 +304,6 @@ same replacement was made in another recording (counted in `~/.local/state/echo/
 candidates.json`). Pure case or accent fixes of the 5,000 most common Spanish words are
 ignored ("como" to "cómo"). Declining mutes the word. Capitalized words typed into a title are
 offered the same way.
-
-The stock feature extractor needs librosa; Echo subclasses it to use transformers' own Slaney
-mel filterbank, which matches librosa to within 4e-9 and keeps librosa, numba, scipy and
-scikit-learn out of the environment.
 
 The queue is the marker files in each recording folder. One worker per user holds a lock in the
 runtime directory; if the user switches data folders, the worker hands over through a
@@ -309,29 +324,19 @@ processor build for cards under 6 GB, which is 4 GB smaller.
 
 ### On the processor
 
-The same model runs on the CPU with the same planning and output. The engine there uses int8
-weights for the linear layers (dynamic quantization; the LoRA layers stay float), one thread
-per physical core, and batches of four passages when 6 GB of memory are free. Measured on a
-6-core desktop processor (with AVX-512 BF16) against the GPU output on the same passages, with word
-agreement in parentheses (lower case, punctuation ignored):
+The small model runs there, with the same planning and output: bfloat16 where the processor computes
+with it natively (AVX-512 BF16 or AMX), float32 elsewhere, one thread per physical core, and four
+passages at a time when 6 GB of memory are free. Measured on 739 s of speech from six calls on a
+6-core desktop processor, against the same model on the GPU (lower case, punctuation ignored):
 
-| Recording | GPU | float32 | bf16 | int8 | int8, batch 4 |
-|---|---|---|---|---|---|
-| 6.4 min, own microphone | 134× | 5.0× (99.90%) | 9.8× (100%) | 13.5× (99.90%) | 17.1× (99.90%) |
-| 20.7 min, audiobook chapter | 164× | 5.4× (99.93%) | 9.8× (99.97%) | 13.9× (99.20%) | 19.1× (99.17%) |
-| 62.3 min, four chapters | 176× | 5.3× (99.84%) | 9.5× (99.96%) | 13.3× (99.06%) | 16.8× (99.02%) |
+| | Speed | Word agreement | Peak memory |
+|---|---|---|---|
+| bfloat16 | 31× | 99.6% | 2.2 GB |
+| float32 | 9.6× (other programs running) | 99.0% | 4.2 GB |
 
-Speeds are seconds of audio per second of recognition; speech detection adds about 25 s per
-hour of audio on either device, and loading the model 3 s (GPU) or 9 s (CPU, quantizing). With
-11 threads instead of 6, float32 was slower (4.6× against 5.4×): hyperthreads share the vector
-units. So an hour of audio takes about 50 seconds on the GPU and four to five minutes on this
-processor.
-
-The rule was to keep the fastest configuration that agrees with the GPU on at least 99% of
-words on all three recordings; int8 with batches of four is it. Most of its differences are
-punctuation, and in several places it kept words the GPU run dropped. bf16 agrees more closely
-(99.96% or better) at half the speed and needs a CPU with native bf16 (AVX-512 BF16 or AMX);
-it is the choice if the remaining int8 differences turn out to matter in daily use.
+An hour of audio takes two to three minutes with bfloat16 and about seven without, speech detection
+included. Laptops have not been measured. Dynamic int8, which suited the previous model, changed
+18 to 21% of this one's words in every variant tried, so it is not used.
 
 ### Passage times for edited text
 
@@ -906,7 +911,7 @@ takes the folder it was dropped into. It is transcribed only if it came without 
 | Models | `~/.cache/huggingface/hub` |
 
 The default install has PySide6 and numpy and records, imports, plays and edits.
-`--with-transcription` adds torch, transformers, peft and silero-vad in one of three compute
+`--with-transcription` adds torch, transformers and silero-vad in one of three compute
 profiles, uv extras that differ only in where torch comes from: `cuda` (PyPI's torch, with the
 CUDA libraries inside the wheels, so the host needs only the NVIDIA driver; about 5 GB),
 `cpu` (PyTorch's CPU-only wheels; about 1 GB) and `rocm` (PyTorch's ROCm wheels, Linux only).
@@ -938,8 +943,5 @@ packages (Fedora's torch is CPU-only).
 
 ## Next
 
-- **A personal adapter.** A LoRA trained on the user's own corrected transcripts (the model
-  and edited texts Echo keeps side by side), for systematic errors prompting cannot fix. Not
-  before the dictionary has been in daily use. See `docs/roadmap.md`.
 - **Speaker turns inside a passage.** Splitting passages where the voice changes, before
   recognition, would label quick exchanges exactly.

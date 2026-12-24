@@ -103,7 +103,7 @@ recovered in the library.
 ### Requirement: First run
 On first launch Echo SHALL show a single welcome screen to choose the microphone with a live level
 meter and, when transcription is installed but the models are missing, to download them with a
-progress bar (or explain how to get access if not logged in to Hugging Face). Skipping it SHALL
+progress bar, with no account needed. Skipping it SHALL
 leave a fully working recorder.
 
 #### Scenario: Skip the download
@@ -112,7 +112,7 @@ leave a fully working recorder.
 
 ### Requirement: Settings and setup check
 Settings SHALL fit on one page: data folder, sample rate, mono or stereo, automatic transcription,
-Spanish adapter, and worker idle time. A "Check setup" dialog SHALL show the doctor results with
+and worker idle time. A "Check setup" dialog SHALL show the doctor results with
 fixes.
 
 #### Scenario: Change sample rate

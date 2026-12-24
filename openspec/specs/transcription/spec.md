@@ -68,13 +68,12 @@ what the user sees, and the user SHALL be told that a newer model transcript is 
 - **THEN** their edited text is unchanged and they can choose to switch to the new model output
 
 ### Requirement: Model provenance
-Each transcript SHALL record the model and adapter repositories and revisions used, whether the
-adapter was enabled, the language, the creation time, and the context sentence given to the
-model, if any.
+Each transcript SHALL record the model repository and revision used, the language, the creation
+time, and the names given to the model, if any.
 
 #### Scenario: Inspect provenance
-- **WHEN** a transcript is created with the adapter enabled and a dictionary context
-- **THEN** its stored data names both revisions and the exact context sentence
+- **WHEN** a transcript is created with names in the dictionary
+- **THEN** its stored data names the model's revision and those names
 
 ### Requirement: Failures are reported, not silent
 If a transcription fails, Echo SHALL record a human-readable reason on the recording, stop
@@ -95,25 +94,29 @@ releasing all GPU memory.
 - **THEN** no Echo process holds GPU memory
 
 ### Requirement: Runs on the installed device with stated speed
-Transcription SHALL run on the device of the installed profile (CUDA, ROCm or CPU) with the
-same model, adapter, passage planning and output format. On CPU the engine SHALL use the
-fastest configuration whose output agrees with the GPU configuration on reference recordings
-at 99% of words or better. Echo SHALL tell the user the expected transcription speed on this
-computer, measured from completed jobs, before they queue long recordings.
+Transcription SHALL run on the device of the installed profile (CUDA, ROCm or CPU) with the same
+passage planning and output format: the large model on a GPU, the small one on the processor, also
+when a GPU profile falls back to it. The small model on the processor SHALL agree with itself on a
+GPU at 99% of words or better. Echo SHALL download only the models the profile can use, and SHALL
+tell the user the expected transcription speed on this computer, measured from completed jobs,
+before they queue long recordings.
 
 #### Scenario: First transcription on CPU
 - **WHEN** a 10-minute recording is transcribed on the `cpu` profile
-- **THEN** it completes with the same passage structure as on GPU, and afterwards the welcome
-  screen and doctor show the measured minutes per hour of audio
+- **THEN** it completes with the small model and the same passage structure as on GPU, and afterwards
+  the welcome screen and doctor show the measured minutes per hour of audio
+
+#### Scenario: The GPU is taken
+- **WHEN** another program holds the GPU's memory and a transcription starts
+- **THEN** it runs on the processor with the small model, already downloaded
 
 ### Requirement: Language per recording
-Each transcription SHALL use the recording's language, defaulting to the global setting, and
-SHALL apply the Spanish adapter only when the language is Spanish. The available languages
-SHALL be those the pinned model supports.
+Each transcription SHALL use the recording's language, defaulting to the global setting. The
+available languages SHALL be those the pinned models support.
 
 #### Scenario: English voice note
 - **WHEN** the user sets a recording's language to English and transcribes it
-- **THEN** the transcript is English, the adapter is recorded as not enabled, and the style sentence used is the English one
+- **THEN** the transcript is English and records that language
 
 ### Requirement: Passages the user should check are marked
 The transcript SHALL mark passages whose text is implausibly short for their duration, whose

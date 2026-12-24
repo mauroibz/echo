@@ -5,6 +5,26 @@ tag.
 
 ## Unreleased
 
+### Added
+
+- Names are corrected by their sound. A name in the dictionary, in a recording's "Who is speaking"
+  line or among a meeting's attendees is fixed however the model spelled it, underlined as before.
+  Undoing one keeps that word as it is in every recording. Transcripts made before are corrected
+  when opened.
+
+### Changed
+
+- Transcription uses Cohere Transcribe 2 on the graphics card and its small version, Nano, on the
+  processor. They need no Hugging Face account. After updating, run the installer again with
+  `--with-transcription` and download the models from Help → Transcription model (5.2 GB with a
+  graphics card, 0.9 GB without). The old models stay in `~/.cache/huggingface/hub/` until you
+  delete them.
+
+### Removed
+
+- The Spanish adapter, with its setting, its menu action and `echo-app transcribe --no-adapter`.
+  The new models do without it.
+
 ## 1.10.0 - 2026-12-09
 
 ### Added
