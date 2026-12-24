@@ -58,11 +58,11 @@ def test_language_menu_sets_the_recording_language(window, lib, tmp_path, monkey
     pump(100)
     tp = window.transcript
     requested = []
-    monkeypatch.setattr(tp, "request", lambda adapter: requested.append(adapter))
+    monkeypatch.setattr(tp, "request", lambda: requested.append(True))
     tp._fill_languages()
     names = [a.text() for a in tp.lang_menu.actions() if a.text()]
     assert names[0] == "Default (Spanish)" and "English" in names
     english = next(a for a in tp.lang_menu.actions() if a.text() == "English")
     english.trigger()
     assert lib.get(rec.id).meta.language == "en" and transcription.language_of(lib.get(rec.id)) == "en"
-    assert requested == [None]  # transcribed again in the new language
+    assert requested == [True]  # transcribed again in the new language

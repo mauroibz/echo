@@ -16,7 +16,7 @@ def _with_text(lib, tmp_path, texts, freq=440):
     segs = [{"start": i * 2.0, "end": i * 2.0 + 1.5, "text": t, "paragraph": True} for i, t in enumerate(texts)]
     rec.path(TRANSCRIPT).write_text(json.dumps({"text": "\n\n".join(texts), "segments": segs,
                                                 "created": "2026-10-23T10:00:00-03:00",
-                                                "model": {"adapter_enabled": True}}))
+                                                "model": {"base": "stub@1"}}))
     return rec
 
 
@@ -89,12 +89,12 @@ def test_context_line_is_saved_and_used(window, lib, tmp_path, monkeypatch):
     rec = _with_text(lib, tmp_path, ["Hola."])
     window._select(rec.id)
     pump(100)
-    window.player.context.setText("Charla con Ana sobre el proyecto")
+    window.player.context.setText("Charla con Oihane sobre el proyecto")
     window.player._commit_context()
-    assert lib.get(rec.id).meta.context_line == "Charla con Ana sobre el proyecto"
+    assert lib.get(rec.id).meta.context_line == "Charla con Oihane sobre el proyecto"
     from echo_app import transcription
 
-    assert transcription.build_context(lib.get(rec.id)) == "Charla con Ana sobre el proyecto."
+    assert transcription.job_names(lib.get(rec.id)) == ["Oihane"]
 
 
 def test_settings_dictionary_page_remove_and_merge(qapp, lib, monkeypatch):

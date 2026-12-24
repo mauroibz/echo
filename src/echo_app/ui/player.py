@@ -101,8 +101,8 @@ class PlayerPanel(QWidget):
         self.context = QLineEdit()
         self.context.setObjectName("context")
         self.context.setPlaceholderText("Who is speaking, what about (optional)")
-        self._context_tip = ("Used as context when this recording is transcribed, together with the dictionary.\n"
-                             "For example: Entrevista con Lucía sobre PipeWire")
+        self._context_tip = ("The names in it are listened for when this recording is transcribed, together with the\n"
+                             "dictionary's. For example: Entrevista con Lucía sobre PipeWire")
         self.context.setToolTip(self._context_tip)
         self.context.setAccessibleName("Who is speaking, what about")
         self.context.editingFinished.connect(self._commit_context)
@@ -249,7 +249,7 @@ class PlayerPanel(QWidget):
         self.crop_label.setText("")
         self.title.setEnabled(True)
         self.title.setToolTip("Rename this set (F2)")
-        self.context.setToolTip("Used as context when each part is transcribed, together with the dictionary.")
+        self.context.setToolTip("The names in it are listened for when each part is transcribed, together with the dictionary's.")
         if not self.title.hasFocus():
             self.title.setText(linked.title)
         contexts = {r.meta.context_line for r in parts}

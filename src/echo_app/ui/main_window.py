@@ -540,7 +540,7 @@ class MainWindow(LibraryActionsMixin, CollectionsMixin, SearchImportMixin, Captu
         self._act(r, "Next marker", lambda: self.player.jump_marker(1), "Alt+Right", "skip-forward")
         self._act(r, "Previous marker", lambda: self.player.jump_marker(-1), "Alt+Left", "skip-back")
         r.addSeparator()
-        self.a_transcribe = self._act(r, "&Transcribe", lambda: self.transcript.request(None), None, "transcribe")
+        self.a_transcribe = self._act(r, "&Transcribe", lambda: self.transcript.request(), None, "transcribe")
         self.a_cancel = self._act(r, "&Cancel transcription", self.transcript.cancel, None, "cancel")
 
         h = mb.addMenu("&Help")

@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from .. import models
+from .. import dictionary, models
 from ..audio import ffmpeg
 from .. import locks
 from ..fsutil import atomic_write_json, read_json
@@ -44,9 +44,9 @@ class EngineLike(Protocol):
 
     def load(self) -> None: ...
     def speech_regions(self, audio: np.ndarray, progress=None) -> list[tuple[float, float]]: ...
-    def transcribe(self, clips: list[np.ndarray], adapter: bool = True, context: str | None = None,
+    def transcribe(self, clips: list[np.ndarray], names: list[str] = (),
                    language: str = "es") -> list[str]: ...
-    def model_info(self, adapter: bool, language: str = "es") -> dict: ...
+    def model_info(self) -> dict: ...
 
 
 class Cancelled(Exception):
@@ -259,15 +259,14 @@ class Worker:
         req = self._request(rec) or {}
         requested_at = req.get("requested")
         language = req.get("language") or "es"
-        adapter = bool(req.get("adapter", True)) and language == "es"  # the adapter is Spanish only
-        context = req.get("context") or None
+        names = [n for n in req.get("names") or [] if isinstance(n, str)]
         started = time.time()
         self._stereo = None  # a call's tracks, decoded once per job (the crop may have changed)
         try:
             self._progress(rec, "loading", 0, 1, None, started)
             self.engine.load()
             self._check(rec, requested_at)
-            self._transcribe(rec, requested_at, adapter, context, started, language)
+            self._transcribe(rec, requested_at, names, started, language)
         except Cancelled:
             log.info("%s: cancelled", rec.id)
             try:
@@ -292,7 +291,7 @@ class Worker:
             except OSError:
                 log.exception("%s: could not record the failure", rec.id)
 
-    def _transcribe(self, rec: Recording, requested_at, adapter: bool, context: str | None, started: float,
+    def _transcribe(self, rec: Recording, requested_at, names: list[str], started: float,
                     language: str = "es") -> None:
         # A call is transcribed track by track: each side's words come from its own audio, so a
         # cough on a muted microphone or a reply said over someone never mixes into the other side,
@@ -306,10 +305,10 @@ class Worker:
             audio, offset = decode(rec)
             sources = [audio]
         total_s = len(sources[0]) / SAMPLE_RATE
-        info = self.engine.model_info(adapter, language)
+        info = self.engine.model_info()
+        words = dictionary.push_words(names)  # what the decoder is pushed to spell
         key = {"audio": rec.meta.sha256, "crop": [rec.meta.crop_start, rec.meta.crop_end],
-               "model": info.get("base"), "adapter": info.get("adapter"), "context": context,
-               "style": info.get("style_context"), "language": language}
+               "model": info.get("base"), "names": words, "language": language}
         if call:
             key["tracks"] = 2  # regions, turns and results are per track; a partial from before is not
             key["mic_alone"] = mic_alone(rec)  # whether the microphone is cut and clustered too
@@ -345,10 +344,9 @@ class Worker:
             batch = todo[pos:pos + max(1, self.engine.batch_size)]
             clips = [_clip(sources, passages[i]) for i in batch]
             if hasattr(self.engine, "transcribe_flagged"):
-                out = self.engine.transcribe_flagged(clips, adapter=adapter, context=context, language=language)
+                out = self.engine.transcribe_flagged(clips, names=words, language=language)
             else:
-                out = [(t, [], None) for t in self.engine.transcribe(clips, adapter=adapter, context=context,
-                                                                     language=language)]
+                out = [(t, [], None) for t in self.engine.transcribe(clips, names=words, language=language)]
             for i, (text, flags, logprob) in zip(batch, out):
                 results[str(i)] = {"text": text, "flags": flags, "logprob": logprob}
             atomic_write_json(rec.path(PARTIAL), partial)
@@ -384,14 +382,14 @@ class Worker:
         transcript = {
             "version": 2, "language": language,
             "created": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "model": {k: info.get(k) for k in ("base", "adapter", "adapter_enabled")},
+            "model": {"base": info.get("base")},
             "device": info.get("device"), "audio_sha256": rec.meta.sha256,
             "crop": [rec.meta.crop_start, rec.meta.crop_end], "duration": round(total_s, 2),
             "segments": segments, "text": planning.join_text(segments, language),
             "elapsed_s": round(time.time() - started, 1),
         }
-        if context:
-            transcript["context"] = context
+        if names:
+            transcript["names"] = names
         if who:
             transcript["speakers"] = who
         if prints:
@@ -426,9 +424,7 @@ class Worker:
         except Exception:  # noqa: BLE001 - a set file problem must not fail the transcription
             log.exception("%s: set title not updated", rec.id)
         try:
-            from .. import dictionary
-
-            dictionary.apply(rec)  # known aliases fixed in the copy the user sees
+            dictionary.apply(rec)  # known names fixed in the copy the user sees
         except Exception:  # noqa: BLE001 - a dictionary problem must not fail the transcription
             log.exception("%s: dictionary correction failed", rec.id)
         # Only now is the job complete; a re-request in the meantime keeps its marker.

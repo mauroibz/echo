@@ -10,7 +10,7 @@ def _engine(answers):
     eng = asr.Engine.__new__(asr.Engine)
     calls = []
 
-    def batch(clips, adapter, context, bare=False, language="es"):
+    def batch(clips, names=(), language="es", beams=1, detect=False):
         calls.append(len(clips))
         return [answers[min(len(calls) - 1, len(answers) - 1)]] * len(clips)
 

@@ -446,7 +446,7 @@ def test_a_short_cut_heard_as_gracias_is_dropped(tmp_path, monkeypatch):
     _embedder(monkeypatch, [1, 2])
 
     class Engine(VoiceEngine):
-        def transcribe(self, clips, adapter=True, context=None, language="es"):
+        def transcribe(self, clips, names=(), language="es"):
             return ["Gracias." if len(c) < 1.5 * 16000 else "Bueno, gracias." for c in clips]
 
     rec.request_transcription()

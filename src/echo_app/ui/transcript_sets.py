@@ -41,7 +41,7 @@ class SetsMixin:
         self._loading = True
         self.editor.setPlainText("")
         self._loading = False
-        for a in (self.act_retx, self.act_retx_base, self.lang_menu.menuAction(), self.act_speakers):
+        for a in (self.act_retx, self.lang_menu.menuAction(), self.act_speakers):
             a.setVisible(True)
 
     def set_linked(self, linked, parts: list[Recording]):
@@ -56,7 +56,7 @@ class SetsMixin:
             self.editor.edit_guard = self._edit_allowed
             self.editor.heading_at = self._heading_at
             self.editor.setAcceptDrops(False)  # dragging text could carry it into another part
-            for a in (self.act_retx, self.act_retx_base, self.lang_menu.menuAction(), self.act_speakers):
+            for a in (self.act_retx, self.lang_menu.menuAction(), self.act_speakers):
                 a.setVisible(False)  # these act on one recording: select the part
             self.act_mic_alone.setVisible(False)
         self.linked = linked

@@ -186,7 +186,7 @@ def match(rec: Recording) -> ics.Event | None:
 
 def attach(rec: Recording, event: ics.Event) -> None:
     """Keep the event with the recording; name an unnamed recording after it, and give
-    transcription the attendees' names as context when the recording has none yet."""
+    transcription the attendees' names to listen for when the recording has no line yet."""
     atomic_write_json(rec.path(EVENT_FILE), event.as_dict())
     changes = {}
     if rec.meta.title_auto or not rec.meta.title.strip():

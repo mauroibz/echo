@@ -171,7 +171,6 @@ def cmd_transcribe(args) -> int:
         say("Nothing to transcribe.")
         return OK
 
-    adapter = False if args.no_adapter else cfg.use_adapter
     queued_any = False
     for e in entries:
         r = e["rec"]
@@ -187,7 +186,7 @@ def cmd_transcribe(args) -> int:
             continue
         if args.language:
             r.update(language=args.language)
-        transcription.request(lib, r, adapter=adapter, context=args.context, start_worker=False)
+        transcription.request(lib, r, context=args.context, start_worker=False)
         queued_any = True
         say(f"Queued {r.id}  {r.meta.title}")
     pending = {e["rec"].id: e["rec"] for e in entries if e["rec"] is not None and "result" not in e}
@@ -316,7 +315,7 @@ def cmd_models(args) -> int:
     from . import features, models
 
     if args.action == "status":
-        for ref in (*models.ALL, *models.OPTIONAL):
+        for ref in (*models.needed(), *models.OPTIONAL):
             state = "downloaded" if models.is_cached(ref) else "missing"
             note = "  (optional: who speaks)" if ref in models.OPTIONAL else ""
             print(f"{ref.repo}@{ref.revision[:10]}  {state}{note}")
@@ -324,21 +323,13 @@ def cmd_models(args) -> int:
     if not features.transcription_installed():
         print("Transcription is not installed. Run: ./install.sh --with-transcription", file=sys.stderr)
         return 1
-    gated_missing = not models.all_cached()
     if not models.missing():
         print("Models ready.")
         return 0
-    if gated_missing and not models.hf_token_present():
-        print("The models are gated on Hugging Face. Accept the terms on both model pages:\n"
-              f"  https://huggingface.co/{models.BASE.repo}\n  https://huggingface.co/{models.ADAPTER.repo}\n"
-              "then log in with: hf auth login", file=sys.stderr)
-        return 1
     try:
         models.download(progress=print)
     except Exception as e:  # noqa: BLE001 - surface any hub error to the user
         print(f"Download failed: {e}", file=sys.stderr)
-        if "401" in str(e) or "403" in str(e) or "gated" in str(e).lower():
-            print("Make sure you accepted the terms on both model pages and are logged in.", file=sys.stderr)
         return 1
     print("Models ready.")
     return 0
@@ -394,11 +385,11 @@ exit codes:
     s.add_argument("--timeout", type=float, metavar="SECONDS",
                    help="wait at most this long, then exit with code 3 leaving the job running")
     s.add_argument("--json", action="store_true", help="print the result as JSON")
-    s.add_argument("--no-adapter", action="store_true", help="use the base model without the Spanish adapter")
     s.add_argument("--language", metavar="CODE", choices=list(models_languages()),
                    help="language of the recording, remembered for it (es, en, pt, fr, it, de, ...)")
     s.add_argument("--context", metavar="TEXT",
-                   help="who is speaking, what about (replaces the recording's own line for this run)")
+                   help="who is speaking, what about: its names are listened for (replaces the recording's "
+                        "own line for this run)")
     s.set_defaults(func=cmd_transcribe)
     s = sub.add_parser("info", help="show one recording: transcript state, progress, speakers, files")
     s.add_argument("id")

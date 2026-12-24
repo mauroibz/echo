@@ -189,7 +189,7 @@ def _transcribed(lib, tmp_path):
             {"start": 2.0, "end": 3.9, "text": "Segunda parte.", "paragraph": True}]
     rec.path(TRANSCRIPT).write_text(json.dumps({"text": "Hola mundo.\n\nSegunda parte.", "segments": segs,
                                                 "created": "2026-10-23T10:00:00-03:00",
-                                                "model": {"adapter_enabled": True}}))
+                                                "model": {"base": "stub@1"}}))
     return rec
 
 

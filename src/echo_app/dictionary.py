@@ -1,4 +1,4 @@
-"""Known people and terms (stdlib only): the store, the context sentence, learning, correction.
+"""Known people and terms (stdlib only): the store, the names a job is given, learning, correction.
 
 The dictionary is ``glossary.toml`` in the config folder, plain enough to edit by hand::
 
@@ -14,11 +14,14 @@ The dictionary is ``glossary.toml`` in the config folder, plain enough to edit b
     aliases = ["surus", "Zurus"]
     used = ""
 
-It is used in two layers. Before transcribing, the most recently used entries become a sentence
-in the model's context slot, which makes the model spell them as written. After transcribing,
-the corrector replaces the recorded aliases in a copy of the model output
-(``transcript.corrected.json``); every replacement is logged so the editor can underline it and
-undo it. The model output itself is never changed.
+It is used in two layers. While transcribing, the decoder is pushed toward the spelling of the most
+recently used entries and of the names in the recording's own line (worker/asr.py). After
+transcribing, the corrector works on a copy of the model output (``transcript.corrected.json``): it
+replaces the recorded aliases, and any capitalized word that is no known word or name but sounds
+like one of those names (sounds.py), so a name entered once is fixed however the model spells it.
+Every replacement is logged so the editor can underline it and undo it; undoing one made by sound
+is remembered in the entry's ``never`` list and holds in every recording. The model output itself is
+never changed.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import paths, sounds
 from .fsutil import atomic_write_json, atomic_write_text, read_json
 from .library import CORRECTED, EDITED, TRANSCRIPT
 from .worker.planning import join_text
@@ -46,9 +49,14 @@ log = logging.getLogger(__name__)
 PEOPLE = "people"
 TERMS = "terms"
 KINDS = (PEOPLE, TERMS)
-CONTEXT_BUDGET = 120  # tokens of context sentence; the decoder prompt is short
+NAMES_MAX = 60  # names given to a job, most recently used first
 FUZZY_RATIO = 0.9  # multi-token names matched this closely are corrected
-CHARS_PER_TOKEN = 3  # conservative for names: the tokenizer splits rare words finely
+# A word this close in sound to a known name is that name misspelled. Measured 2026-12-24 on 56
+# recordings: the spellings of one name the model did not know lay at 0 to 0.16 (it wrote 17), and
+# the nearest words that were something else at 0.2.
+SOUND_LIMIT = 0.175
+SOUND_MIN = 5  # shorter names sound like too many other words
+CORRECTOR = 2  # goes up when the corrector's rules change, so finished transcripts are corrected again
 
 _WORD = re.compile(r"\w+(?:['’-]\w+)*")
 
@@ -65,11 +73,21 @@ def tokens(text: str) -> list[tuple[int, int, str]]:
 @cache
 def common_words() -> frozenset[str]:
     """Folded forms of the 5,000 most frequent Spanish words (see data/es_common.LICENSE.txt)."""
-    path = Path(__file__).with_name("data") / "es_common.txt"
+    return _word_list("es_common.txt")
+
+
+@cache
+def given_names() -> frozenset[str]:
+    """Folded first names common in Spanish: a Renata heard next to a known Renato is a Renata."""
+    return _word_list("es_names.txt")
+
+
+def _word_list(name: str) -> frozenset[str]:
     try:
-        return frozenset(fold(w) for w in path.read_text(encoding="utf-8").split())
+        text = (Path(__file__).with_name("data") / name).read_text(encoding="utf-8")
     except OSError:
         return frozenset()
+    return frozenset(fold(w) for w in text.split())
 
 
 # ---- the store ----------------------------------------------------------------------------------
@@ -80,6 +98,7 @@ class Entry:
     name: str
     aliases: list[str] = field(default_factory=list)
     used: str = ""  # ISO time of the last transcription request that included it
+    never: list[str] = field(default_factory=list)  # words that sound like it and are not it
 
     def spellings(self) -> list[str]:
         return [self.name, *self.aliases]
@@ -146,6 +165,7 @@ class Dictionary:
         for s in src.spellings():
             if s != dst.name and s not in dst.aliases:
                 dst.aliases.append(s)
+        dst.never += [w for w in src.never if w not in dst.never]
         dst.used = max(dst.used, src.used)
         self.entries.remove(src)
         _rename_voice(src.name, dst.name)
@@ -154,6 +174,14 @@ class Dictionary:
     def mute(self, word: str) -> None:
         if not self.is_muted(word):
             self.muted.append(word)
+
+    def reject(self, name: str, word: str) -> bool:
+        """`word` is not a misspelling of `name`, in any recording. False when no entry has it."""
+        found = [e for e in self.entries if any(fold(t) == fold(name) for *_x, t in tokens(e.name))]
+        for e in found:
+            if fold(word) not in map(fold, e.never):
+                e.never.append(word)
+        return bool(found)
 
     def touch(self, names, when: str | None = None) -> None:
         when = when or datetime.now().astimezone().isoformat(timespec="seconds")
@@ -172,14 +200,15 @@ class Dictionary:
         for kind in KINDS:
             for e in sorted((e for e in self.entries if e.kind == kind), key=lambda e: fold(e.name)):
                 lines.append(f"\n[[{kind}]]\nname = {_toml_str(e.name)}\naliases = {_toml_list(e.aliases)}\n"
-                             f"used = {_toml_str(e.used)}\n")
+                             f"used = {_toml_str(e.used)}\n"
+                             + (f"never = {_toml_list(e.never)}\n" if e.never else ""))
         atomic_write_text(path, "".join(lines), mkdir=True)
         self.path = path
 
     def version(self) -> str:
         """Changes whenever anything the corrector uses changes."""
-        data = sorted((e.kind, e.name, tuple(e.aliases)) for e in self.entries)
-        return hashlib.sha256(json.dumps([data, sorted(self.muted)], ensure_ascii=False).encode()).hexdigest()[:16]
+        data = sorted((e.kind, e.name, tuple(e.aliases), tuple(e.never)) for e in self.entries)
+        return hashlib.sha256(json.dumps([CORRECTOR, data, sorted(self.muted)], ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def _toml_str(s: str) -> str:
@@ -215,7 +244,9 @@ def load(path: Path | None = None) -> Dictionary:
                 continue
             aliases = [a for a in item.get("aliases", []) if isinstance(a, str)]
             used = item.get("used", "")
-            d.entries.append(Entry(kind, item["name"].strip(), aliases, used if isinstance(used, str) else str(used)))
+            never = [w for w in item.get("never", []) if isinstance(w, str)]
+            d.entries.append(Entry(kind, item["name"].strip(), aliases, used if isinstance(used, str) else str(used),
+                                   never))
     return d
 
 
@@ -354,35 +385,45 @@ def _rename_voice(old: str, new: str | None) -> None:
         atomic_write_json(voices_path(), data, mkdir=True)
 
 
-# ---- the context sentence --------------------------------------------------------------------
+# ---- the names a job is given ------------------------------------------------------------------
 
-def context_sentence(d: Dictionary, extra_line: str = "", budget: int = CONTEXT_BUDGET) -> tuple[str, list[str]]:
-    """The text for the model's context slot, and the entry names it includes.
+def line_names(line: str) -> list[str]:
+    """The names in a recording's own line ("Budget, with Lucía Fernández, Bruno"): its runs of
+    capitalized words that are not common words."""
+    out: list[str] = []
+    end = None
+    for a, b, word in tokens(line):
+        if not word[:1].isupper() or (fold(word) in common_words() and fold(word) not in given_names()):
+            end = None
+            continue
+        if end is not None and not line[end:a].strip():
+            out[-1] = f"{out[-1]} {word}"
+        else:
+            out.append(word)
+        end = b
+    return list(dict.fromkeys(out))
 
-    The recording's own line goes first, verbatim; then "Personas: A, B. Términos: C, D." with
-    people before terms and each group most recently used first, cut at the budget by whole
-    entries.
-    """
-    line = " ".join(extra_line.split())
-    if line and line[-1] not in ".!?…":
-        line += "."
-    remaining = budget - len(line) // CHARS_PER_TOKEN
-    groups = []
-    included = []
-    for kind, label in ((PEOPLE, "Personas"), (TERMS, "Términos")):
-        names = []
-        cost = len(label) // CHARS_PER_TOKEN + 2
-        for e in sorted((e for e in d.entries if e.kind == kind), key=lambda e: e.used, reverse=True):
-            c = len(e.name) // CHARS_PER_TOKEN + 2
-            if remaining - cost - c < 0:
-                break
-            names.append(e.name)
-            cost += c
-        if names:
-            remaining -= cost
-            groups.append(f"{label}: {', '.join(names)}.")
-            included += names
-    return " ".join(p for p in [line, *groups] if p), included
+
+def job_names(d: Dictionary, line: str = "") -> tuple[list[str], list[str]]:
+    """(names a transcription is given, the entries among them): those in the recording's line, then
+    the entries, most recently used first."""
+    own = line_names(line)
+    entries = [e.name for e in sorted(d.entries, key=lambda e: e.used, reverse=True)]
+    names = list(dict.fromkeys([*own, *entries]))[:NAMES_MAX]
+    return names, [n for n in names if n in entries]
+
+
+def name_words(names) -> list[str]:
+    """The single words of `names` worth listening for: capitalized, of four letters or more, and not
+    common words."""
+    words = [t for n in names for *_x, t in tokens(n)]
+    return list(dict.fromkeys(w for w in words if len(w) >= 4 and w[0].isupper() and fold(w) not in common_words()))
+
+
+def push_words(names) -> list[str]:
+    """Those of `name_words` the decoder is pushed to spell. Not the common first names: the model
+    writes them unaided, and pushed toward a full name it wrote that where the nickname was said."""
+    return [w for w in name_words(names) if fold(w) not in given_names()]
 
 
 # ---- learning from corrections ----------------------------------------------------------------
@@ -559,10 +600,49 @@ def _replacements(d: Dictionary) -> list[tuple[list[str], str]]:
     return out
 
 
-def correct_segment(text: str, d: Dictionary, rejected: set[tuple[int, str]] = frozenset()) \
-        -> tuple[str, list[dict[str, Any]]]:
+class _BySound:
+    """The names a word may be a misspelling of, and the answers already worked out."""
+
+    def __init__(self, d: Dictionary, names=()):
+        words = name_words([*(e.name for e in d.entries), *names])
+        self.names = [w for w in words if len(sounds.key(w)) >= SOUND_MIN and not w.isupper()]
+        # A word of any entry, alias or name of this recording is right as it is.
+        self.known = {fold(t) for s in [*(s for e in d.entries for s in e.spellings()), *d.muted, *names]
+                      for *_x, t in tokens(s)}
+        self.never = {(fold(w), fold(t)) for e in d.entries for w in e.never for *_x, t in tokens(e.name)}
+        self._answers: dict[str, str | None] = {}
+
+    def name(self, word: str) -> str | None:
+        if word not in self._answers:
+            self._answers[word] = self._find(word)
+        return self._answers[word]
+
+    def _find(self, word: str) -> str | None:
+        f = fold(word)
+        if len(word) < 4 or not word[0].isupper() or word.isupper() or f in self.known \
+                or f in common_words() or f in given_names():
+            return None
+        k = sounds.key(word)
+        near = []
+        for n in self.names:
+            target = sounds.key(n)
+            if len(k) < 2 or k[0] != target[0] or (k[1] != target[1] and not {k[1], target[1]} <= set("aeiou")):
+                continue  # what starts differently is another word
+            dist = sounds.distance(word, n)
+            if dist <= SOUND_LIMIT and (f, fold(n)) not in self.never:
+                near.append((dist, n))
+        near.sort()
+        if not near or (len(near) > 1 and near[0][0] == near[1][0]):
+            return None  # nothing, or two names it could be
+        return near[0][1]
+
+
+def correct_segment(text: str, d: Dictionary, rejected: set[tuple[int, str]] = frozenset(),
+                    by_sound: _BySound | None = None) -> tuple[str, list[dict[str, Any]]]:
     """Apply the dictionary to one passage. Returns (text, edits); positions refer to `text` as
-    returned, `pos` to the original. Rejected (pos, before) pairs are left alone."""
+    returned, `pos` to the original, and `sound` marks a word recognized by its sound. Rejected
+    (pos, before) pairs are left alone."""
+    by_sound = by_sound or _BySound(d)
     toks = tokens(text)
     folded = [fold(t) for *_x, t in toks]
     reps = _replacements(d)
@@ -588,6 +668,12 @@ def correct_segment(text: str, d: Dictionary, rejected: set[tuple[int, str]] = f
                 found.append((i, i + n, name))
                 for k in range(i, i + n):
                     taken[k] = True
+    heard = set()
+    for i, (_a, _b, word) in enumerate(toks):
+        name = None if taken[i] else by_sound.name(word)
+        if name:
+            found.append((i, i + 1, name))
+            heard.add(i)
     found.sort()
     out, edits, last, shift = [], [], 0, 0
     for i, j, name in found:
@@ -598,21 +684,24 @@ def correct_segment(text: str, d: Dictionary, rejected: set[tuple[int, str]] = f
         out.append(text[last:a])
         start = a + shift
         out.append(name)
-        edits.append({"pos": a, "start": start, "end": start + len(name), "before": before, "after": name})
+        edits.append({"pos": a, "start": start, "end": start + len(name), "before": before, "after": name,
+                      **({"sound": True} if i in heard else {})})
         shift += len(name) - len(before)
         last = b
     out.append(text[last:])
     return "".join(out), edits
 
 
-def correct(segments: list[dict], d: Dictionary, rejected: list[dict] = ()) -> tuple[list[str], list[dict]]:
-    """Corrected text of every segment and the edits, each tagged with its segment index."""
+def correct(segments: list[dict], d: Dictionary, rejected: list[dict] = (), names=()) -> tuple[list[str], list[dict]]:
+    """Corrected text of every segment and the edits, each tagged with its segment index. `names`
+    are the recording's own, next to the dictionary's."""
+    by_sound = _BySound(d, names)
     rej: dict[int, set[tuple[int, str]]] = {}
     for r in rejected:
         rej.setdefault(r.get("segment", -1), set()).add((r.get("pos", -1), r.get("before", "")))
     texts, edits = [], []
     for k, seg in enumerate(segments):
-        text, es = correct_segment(seg.get("text") or "", d, rej.get(k, set()))
+        text, es = correct_segment(seg.get("text") or "", d, rej.get(k, set()), by_sound)
         texts.append(text)
         for e in es:
             edits.append({"segment": k, **e})
@@ -635,7 +724,7 @@ def apply(rec, d: Dictionary | None = None) -> bool:
         return False
     if rec.path(EDITED).exists():
         return False  # the user's text is what they see; it is never corrected
-    texts, edits = correct(t.get("segments", []), d, rejected)
+    texts, edits = correct(t.get("segments", []), d, rejected, t.get("names") or ())
     if not edits and not rejected:
         if path.exists():
             path.unlink()
@@ -658,12 +747,28 @@ def read_corrected(rec) -> dict | None:
     return data
 
 
-def undo(rec, edit: dict) -> None:
-    """Restore the model's spelling at one corrected spot and remember not to correct it again."""
+def undo(rec, edit: dict) -> bool:
+    """Restore the model's spelling at one corrected spot and remember not to correct it again: there,
+    or in every recording when the word was only recognized by its sound (True is returned then)."""
+    everywhere = False
+    if edit.get("sound"):
+        def reject(d: Dictionary) -> None:
+            nonlocal everywhere
+            everywhere = d.reject(edit["after"], edit["before"])
+
+        try:
+            update(reject)
+        except OSError as e:
+            log.warning("not remembered in the dictionary: %s", e)
+            everywhere = False
+    if everywhere:
+        apply(rec)
+        return True
     data = read_corrected(rec)
     if data is None:
-        return
+        return False
     data.setdefault("rejected", []).append({"segment": edit["segment"], "pos": edit["pos"], "before": edit["before"]})
     data["dictionary"] = ""  # force a recompute with the new rejection
     atomic_write_json(rec.path(CORRECTED), data)
     apply(rec)
+    return False

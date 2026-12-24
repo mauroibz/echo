@@ -22,7 +22,6 @@ class Settings:
     your_name: str = ""  # who uses Echo: named in recordings by voice, and on the microphone side of calls
     computer_audio: bool = False  # also record what the default output plays, as a second track (calls)
     call_mic_alone: bool = True  # in a call, only the user speaks at the microphone (one speaker there)
-    use_adapter: bool = True  # Spanish robustness LoRA on top of the base model
     auto_transcribe: bool = True  # queue transcription when a recording or import finishes
     worker_idle_minutes: int = 5
     theme: str = "light"  # light, dark or system
@@ -56,7 +55,6 @@ _COMMENTS = {
     "your_name": "Your name: Echo names you in recordings by your voice, and on the microphone side of calls",
     "computer_audio": "Also record the computer audio (a call's other side) next to the microphone",
     "call_mic_alone": "In recorded calls only you speak at the microphone; off when others in the room join in",
-    "use_adapter": "Use the Spanish robustness adapter when transcribing",
     "auto_transcribe": "Transcribe new recordings and imports automatically",
     "worker_idle_minutes": "Minutes before the idle transcription worker exits and frees GPU memory",
     "theme": "Appearance: light, dark or system",

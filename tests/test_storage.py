@@ -17,10 +17,10 @@ def test_settings_defaults_and_roundtrip(isolated_home):
     s, warn = settings.load()
     assert warn is None and s.sample_rate == 48000 and s.data_path == paths.default_data_dir()
     s.source = 'weird "name"'
-    s.use_adapter = False
+    s.auto_transcribe = False
     settings.save(s)
     s2, _ = settings.load()
-    assert s2.source == 'weird "name"' and s2.use_adapter is False
+    assert s2.source == 'weird "name"' and s2.auto_transcribe is False
 
 
 def test_settings_unknown_and_wrong_type_ignored(isolated_home):
@@ -69,7 +69,7 @@ def test_transcript_status_and_edits(tmp_path):
     lib = Library(tmp_path / "data")
     rec = lib.create("x", "imported")
     assert rec.transcript_status() == library.T_NONE
-    rec.request_transcription(adapter=True)
+    rec.request_transcription(language="es")
     assert rec.transcript_status() == library.T_QUEUED
     fsutil.atomic_write_json(rec.path(library.PROGRESS), {"done": 1, "total": 4})
     assert rec.transcript_status() == library.T_RUNNING

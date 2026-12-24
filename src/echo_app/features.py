@@ -16,7 +16,7 @@ PROFILE_LABELS = {CUDA: "NVIDIA GPU (CUDA)", CPU: "processor (CPU)", ROCM: "AMD 
 
 @cache
 def transcription_installed() -> bool:
-    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers", "peft", "silero_vad"))
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers", "silero_vad"))
 
 
 def auto_transcribe() -> bool:

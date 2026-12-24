@@ -16,28 +16,7 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE = 16000
 LANGUAGE = "es"
 
-# Text placed in the decoder's context slot for every passage. Without it the model sometimes
-# drops into an unpunctuated, lower-case style for whole passages (48 of 102 passages in one
-# test chapter); with it, 47 of those 48 come out punctuated, while clean passages stay
-# unchanged (99.8% word agreement over a 20-minute chapter). Measured 2026-10-23.
-STYLE_CONTEXTS = {
-    "es": "El texto que sigue está escrito en español correcto, con mayúsculas, tildes y signos de puntuación.",
-    "en": "The following text is written in correct English, with capital letters and punctuation.",
-}
-STYLE_CONTEXT = STYLE_CONTEXTS["es"]
 NO_SPACE_LANGUAGES = {"ja", "zh"}  # written without spaces between words
-
-
-def build_context(extra: str | None, language: str = LANGUAGE) -> str | None:
-    """Caller-provided context (e.g. a sentence naming known people and terms), then the style primer.
-
-    Order matters: with terms appended after the primer the model returned nothing on one test
-    clip; with the terms sentence first it transcribed correctly and used the terms. Languages
-    without a style sentence get the caller's context alone.
-    """
-    style = STYLE_CONTEXTS.get(language)
-    parts = [p for p in ((extra or "").strip(), style) if p]
-    return " ".join(parts) or None
 
 
 def word_count(text: str, language: str = LANGUAGE) -> int:
@@ -47,11 +26,18 @@ def word_count(text: str, language: str = LANGUAGE) -> int:
     return len(text.split())
 
 
-# A passage whose mean token log-probability falls below this is retried like a short one.
-# Measured 2026-10-24: ordinary passages ranged from -0.01 to -0.17 on an audiobook and on a
-# desk microphone; a passage the dictionary's context sentence turned into a hallucinated
-# fragment ("Debido a que no se puede" for a sentence of eight seconds) scored -1.17.
+# A passage whose mean token log-probability falls below this is transcribed again without the
+# push toward known names, and the more confident text is kept.
 RETRY_BELOW_LOGPROB = -0.5
+
+
+# How hard the decoder is pushed toward the names it is given, in logits. Measured 2026-12-24 on
+# calls whose names neither model writes unaided; twice as much writes names nobody said.
+NAME_PUSH = {models.LARGE: 7.0, models.SMALL: 4.0}
+
+# Words the tokenizer writes in one or two pieces are ones the model met often enough to spell. Pushing
+# them did harm: over 11,000 words of ten other calls, a nickname became the full name six times.
+PUSH_FROM_PIECES = 3
 
 
 def min_words(seconds: float) -> int:
@@ -101,7 +87,7 @@ class NotEnoughMemory(RuntimeError):
 
 OOM_MESSAGE = ("Not enough GPU memory for the transcription model (it needs about 5 GB free). "
                "Close other programs that use the GPU and try again.")
-CPU_OOM_MESSAGE = ("Not enough memory for the transcription model (it needs about 6 GB free). "
+CPU_OOM_MESSAGE = ("Not enough memory for the transcription model (it needs about 4 GB free). "
                    "Close other programs and try again.")
 
 
@@ -176,8 +162,8 @@ def available_memory() -> int | None:
 
 
 def cpu_batch_size(available: int | None) -> int:
-    """Passages per batch on the processor: 4 is fastest (17x against 13.5x real time at 1);
-    each extra passage needs roughly 0.5 GB of activations at the 28-second passage limit."""
+    """Passages per batch on the processor: up to 4, as memory allows. The small model peaked at 4.2 GB
+    in float32 and 2.2 GB in bfloat16 with four."""
     if available is None:
         return 2
     if available >= 6_000_000_000:
@@ -185,17 +171,14 @@ def cpu_batch_size(available: int | None) -> int:
     return 2 if available >= 3_000_000_000 else 1
 
 
-def quantize_for_cpu(peft_model) -> None:
-    """int8 weights for the linear layers, computed per batch (dynamic quantization).
-
-    The LoRA adapter's own small layers stay in float: PEFT reads their weight dtype, and they
-    are a negligible part of the work.
-    """
-    import torch
-
-    spec = {name: torch.ao.quantization.default_dynamic_qconfig for name, m in peft_model.named_modules()
-            if isinstance(m, torch.nn.Linear) and "lora_" not in name}
-    torch.ao.quantization.quantize_dynamic(peft_model, spec, dtype=torch.qint8, inplace=True)
+def cpu_dtype(torch):
+    """bfloat16 on processors that compute with it natively, else float32. Never int8: dynamic
+    quantization, which suited the previous model, changed one word in five of the small one."""
+    try:
+        caps = torch.cpu.get_capabilities()
+    except (AttributeError, RuntimeError):
+        return torch.float32
+    return torch.bfloat16 if caps.get("avx512_bf16") or caps.get("amx_bf16") else torch.float32
 
 
 def _quiet_libraries() -> None:
@@ -213,103 +196,85 @@ def _quiet_libraries() -> None:
     hf_logging.disable_progress_bar()
 
 
-def _feature_extractor(config: dict):
-    """The stock CohereAsr feature extractor, with its mel filterbank built without librosa.
+def bias_table(tokenizer, names, strength: float) -> dict[tuple[int, ...], dict[int, float]]:
+    """{tokens written so far: {next token: push}} that leads the decoder along each name's spelling.
 
-    transformers' mel_filter_bank with Slaney scale and norm reproduces librosa.filters.mel to
-    within float32 precision (max abs difference 4e-9, verified), so the model sees identical input.
+    The first token of a name also starts many ordinary words, so it gets half the push.
     """
-    import torch
-    from transformers.audio_utils import mel_filter_bank
-    from transformers.feature_extraction_sequence_utils import SequenceFeatureExtractor
-    from transformers.models.cohere_asr.feature_extraction_cohere_asr import CohereAsrFeatureExtractor
+    table: dict[tuple[int, ...], dict[int, float]] = {}
+    for name in names:
+        ids = tokenizer.encode(name, add_special_tokens=False)
+        if len(ids) < PUSH_FROM_PIECES:
+            continue
+        for k, token in enumerate(ids):
+            push = strength / 2 if k == 0 and len(ids) > 1 else strength
+            row = table.setdefault(tuple(ids[:k]), {})
+            row[token] = max(push, row.get(token, 0.0))
+    return table
 
-    class FeatureExtractor(CohereAsrFeatureExtractor):
-        def __init__(self, feature_size=128, sampling_rate=16000, hop_length=160, n_fft=512,
-                     win_length=400, preemphasis=0.97, padding_value=0.0, dither=1e-5,
-                     max_audio_clip_s=35.0, overlap_chunk_second=5.0, min_energy_window_samples=1600,
-                     **kwargs):
-            SequenceFeatureExtractor.__init__(self, feature_size=feature_size, sampling_rate=sampling_rate,
-                                              padding_value=padding_value, **kwargs)
-            self.hop_length = hop_length
-            self.n_fft = n_fft
-            self.win_length = win_length
-            self.preemphasis = preemphasis
-            self.dither = dither
-            self.max_audio_clip_s = max_audio_clip_s
-            self.overlap_chunk_second = overlap_chunk_second
-            self.min_energy_window_samples = min_energy_window_samples
-            mel = mel_filter_bank(num_frequency_bins=n_fft // 2 + 1, num_mel_filters=feature_size,
-                                  min_frequency=0.0, max_frequency=sampling_rate / 2,
-                                  sampling_rate=sampling_rate, norm="slaney", mel_scale="slaney")
-            self.mel_filters = torch.from_numpy(mel.T.astype(np.float32))
 
-    cfg = {k: v for k, v in config.items() if k not in ("feature_extractor_type", "processor_class", "auto_map")}
-    # The hub config uses NeMo-style names; map the ones that matter.
-    if "n_window_size" in cfg:
-        cfg["win_length"] = cfg.pop("n_window_size")
-    if "n_window_stride" in cfg:
-        cfg["hop_length"] = cfg.pop("n_window_stride")
-    return FeatureExtractor(**cfg)
+def name_processor(table, prompt_len: int):
+    """A logits processor that applies `bias_table`. transformers' own sequence_bias does the same
+    one name at a time, a tensor operation for each at every token."""
+    from transformers import LogitsProcessor
+
+    longest = max((len(k) for k in table), default=0)
+
+    class Names(LogitsProcessor):
+        def __call__(self, input_ids, scores):
+            tails = input_ids[:, max(prompt_len, input_ids.shape[1] - longest):].tolist() if longest else \
+                [[]] * input_ids.shape[0]
+            rows, cols, push = [], [], []
+            for r, tail in enumerate(tails):
+                add: dict[int, float] = {}
+                for k in range(min(longest, len(tail)) + 1):
+                    for token, b in table.get(tuple(tail[len(tail) - k:]), {}).items():
+                        add[token] = max(b, add.get(token, 0.0))
+                rows += [r] * len(add)
+                cols += add.keys()
+                push += add.values()
+            if rows:
+                import torch
+
+                at = (torch.tensor(rows, device=scores.device), torch.tensor(cols, device=scores.device))
+                scores = scores.index_put(at, torch.tensor(push, device=scores.device, dtype=scores.dtype),
+                                          accumulate=True)
+            return scores
+
+    return Names()
 
 
 class Engine:
-    """Loads lazily; holds the model on the GPU until the worker exits."""
+    """Loads lazily; holds the model until the worker exits. The large model on a GPU that can hold
+    it, the small one on the processor."""
 
     def __init__(self, use_gpu: bool = True):
         self.use_gpu = use_gpu
+        self.ref: models.ModelRef | None = None  # the model in use, once loaded
         self._model = None
-        self._peft = None
         self._processor = None
         self._vad = None
+        self._tables: dict[tuple[str, ...], dict] = {}
         self.device = "cpu"
         self.batch_size = 8
         self.on_processor_because = ""  # why the processor was used although GPU use was asked for
-        self.with_scores = True  # mean token log-probability per passage, for low-confidence marking
 
     # ---- loading ----
     def load(self) -> None:
         if self._model is not None:
             return
-        missing = [r.repo for r in models.ALL if not models.is_cached(r)]
-        if missing:
-            raise ModelsMissing("The transcription model is not downloaded yet. "
-                                "Download it from the welcome screen or run: echo-app models download")
         _quiet_libraries()
-        import json
-
         import torch
-        from transformers import AutoTokenizer, CohereAsrForConditionalGeneration
-        from transformers.models.cohere_asr.processing_cohere_asr import CohereAsrProcessor
 
-        base = models.snapshot_dir(models.BASE)
-        with open(base / "preprocessor_config.json") as f:
-            fe = _feature_extractor(json.load(f))
-        tokenizer = AutoTokenizer.from_pretrained(base)
-        self._processor = CohereAsrProcessor(feature_extractor=fe, tokenizer=tokenizer)
         cuda = False
         if self.use_gpu and torch.cuda.is_available():
             cuda, why = gpu_usable(torch)
             if not cuda:
                 self.on_processor_because = why
                 log.warning("transcribing on the processor: %s", why)
-
-        def load_on(cuda: bool):
-            self.device = "cuda" if cuda else "cpu"
-            model = CohereAsrForConditionalGeneration.from_pretrained(
-                base, dtype=torch.bfloat16 if cuda else torch.float32, attn_implementation="sdpa",
-                use_safetensors=True)
-            model.to(self.device).eval()
-            from peft import PeftModel
-
-            peft = PeftModel.from_pretrained(model, models.snapshot_dir(models.ADAPTER)).eval()
-            if not cuda:
-                quantize_for_cpu(peft)
-            return model, peft
-
         try:
             try:
-                model, peft = load_on(cuda)
+                self._load_on(cuda)
             except Exception as e:
                 if not (cuda and is_oom(e)):
                     raise
@@ -318,31 +283,45 @@ class Engine:
                 cuda = False
                 self.on_processor_because = "the GPU ran out of memory while loading the model"
                 log.warning("transcribing on the processor: %s", self.on_processor_because)
-                model, peft = load_on(False)
+                self._load_on(False)
         except Exception as e:
             if is_oom(e):
                 self._release()
                 raise NotEnoughMemory(OOM_MESSAGE if cuda else CPU_OOM_MESSAGE) from e
             raise
-        self._model, self._peft = model, peft
         if not cuda:
             torch.set_num_threads(physical_cores())
             self.batch_size = cpu_batch_size(available_memory())
-        log.info("model loaded on %s (batch %d, %d threads)", self.device, self.batch_size, torch.get_num_threads())
+        log.info("%s loaded on %s (%s, batch %d, %d threads)", self.ref.repo, self.device, self._model.dtype,
+                 self.batch_size, torch.get_num_threads())
+
+    def _load_on(self, cuda: bool) -> None:
+        import torch
+        from transformers import AutoProcessor, CohereAsrV2ForConditionalGeneration
+
+        ref = models.LARGE if cuda else models.SMALL
+        if not models.is_cached(ref):
+            raise ModelsMissing("The transcription model is not downloaded yet. "
+                                "Download it from the welcome screen or run: echo-app models download")
+        folder = models.snapshot_dir(ref)
+        self._processor = AutoProcessor.from_pretrained(folder)
+        model = CohereAsrV2ForConditionalGeneration.from_pretrained(
+            folder, dtype=torch.bfloat16 if cuda else cpu_dtype(torch), attn_implementation="sdpa",
+            use_safetensors=True)
+        self.device = "cuda" if cuda else "cpu"
+        self._model = model.to(self.device).eval()
+        self.ref = ref
+        self._tables.clear()
 
     def _release(self) -> None:
         import gc
 
         import torch
 
-        self._model = self._peft = None
+        self._model = None
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-
-    @property
-    def adapter_available(self) -> bool:
-        return self._peft is not None
 
     # ---- speech detection ----
     def speech_regions(self, audio: np.ndarray, progress: Callable[[float], None] | None = None) -> list[tuple[float, float]]:
@@ -364,80 +343,67 @@ class Engine:
         return [(t["start"] / SAMPLE_RATE, t["end"] / SAMPLE_RATE) for t in ts]
 
     # ---- recognition ----
-    def transcribe(self, clips: list[np.ndarray], adapter: bool = True, context: str | None = None,
-                   language: str = LANGUAGE) -> list[str]:
+    def transcribe(self, clips: list[np.ndarray], names=(), language: str = LANGUAGE) -> list[str]:
         """Transcribe int16 16 kHz clips (each at most ~30 s) in `language`."""
-        return [text for text, _flags, _lp in self.transcribe_flagged(clips, adapter, context, language)]
+        return [text for text, _flags, _lp in self.transcribe_flagged(clips, names, language)]
 
-    def transcribe_flagged(self, clips: list[np.ndarray], adapter: bool = True, context: str | None = None,
+    def transcribe_flagged(self, clips: list[np.ndarray], names=(),
                            language: str = LANGUAGE) -> list[tuple[str, list[str], float | None]]:
         """(text, flags, mean token log-probability) per clip.
 
-        A passage whose text is implausibly short for its length is retried with simpler
-        context, keeping the fullest result, so a context quirk can never silently drop speech.
-        Flags say what the user should check: "retried" when the kept text came from such a retry,
-        "short" when even the retries stayed short. The Spanish adapter is only applied to Spanish.
+        `names` are words the decoder is pushed to spell as given. A passage whose text is
+        implausibly short, loops or was written without confidence is transcribed again without
+        them, so a name can never silently cost speech. A passage that still loops gets a beam
+        search and then a run that detects the language. Flags say what the user should check:
+        "retried" when the kept text came from such a retry, "short" when it stayed short, "loop"
+        when it stayed a loop and was cut down.
         """
-        adapter = adapter and language == "es"
+        names = tuple(names)
         words = lambda t: word_count(t, language)  # noqa: E731
-        results = self._transcribe_batch(clips, adapter, context, language=language)
+        results = self._transcribe_batch(clips, names, language)
         texts = [t for t, _lp in results]
         logprobs = [lp for _t, lp in results]
         flags: list[list[str]] = [[] for _ in clips]
         secs = [len(c) / SAMPLE_RATE for c in clips]
-        bad = lambda t, i: runaway(t, secs[i], language)  # noqa: E731
-        short = [i for i, t in enumerate(texts) if words(t) < min_words(secs[i]) or bad(t, i)]
-        for fallback in ((None, False), (None, True)) if short else ():
-            extra, bare = fallback
-            if not short:
-                break
-            retry = self._transcribe_batch([clips[i] for i in short], adapter, extra, bare=bare, language=language)
-            still = []
-            for i, (t, lp) in zip(short, retry):
-                if not bad(t, i) and (words(t) > words(texts[i]) or bad(texts[i], i)):
-                    log.info("passage retried with %s context: %d -> %d words", "no" if bare else "style-only",
-                             words(texts[i]), words(t))
+        loops = lambda t, i: runaway(t, secs[i], language)  # noqa: E731
+        short = lambda t, i: words(t) < min_words(secs[i])  # noqa: E731
+        unsure = lambda lp: lp is not None and lp < RETRY_BELOW_LOGPROB  # noqa: E731
+
+        def retry(which: list[int], better, **how) -> None:
+            if not which:
+                return
+            for i, (t, lp) in zip(which, self._transcribe_batch([clips[i] for i in which], language=language, **how)):
+                if t != texts[i] and not loops(t, i) and better(i, t, lp):
+                    log.info("passage retried (%s): %d -> %d words", how or "without names", words(texts[i]), words(t))
                     texts[i], logprobs[i] = t, lp
                     if "retried" not in flags[i]:
                         flags[i].append("retried")
-                if words(texts[i]) < min_words(secs[i]) or bad(texts[i], i):
-                    still.append(i)
-            short = still
-        for i in short:
-            if bad(texts[i], i):
-                texts[i] = unloop(texts[i])
+
+        if names:
+            retry([i for i, t in enumerate(texts) if short(t, i) or loops(t, i) or unsure(logprobs[i])],
+                  lambda i, t, lp: words(t) > words(texts[i]) or loops(texts[i], i)
+                  or (lp is not None and logprobs[i] is not None and lp > logprobs[i] and words(t) >= words(texts[i])))
+        # Measured on 635 passages of real calls: of the large model's loops a beam search undid one
+        # and detecting the language another. Neither ever added speech to a short passage, where
+        # other models heard next to nothing either.
+        for how in ({"beams": 3}, {"detect": True}):
+            retry([i for i, t in enumerate(texts) if loops(t, i)], lambda i, t, lp: True, **how)
+        for i, t in enumerate(texts):
+            if loops(t, i):
+                texts[i] = unloop(t)
                 flags[i].append("loop")
-            if words(texts[i]) < min_words(len(clips[i]) / SAMPLE_RATE):
+            if short(texts[i], i):
                 flags[i].append("short")
-        # A passage the model was very unsure of may be a fragment the context sentence caused,
-        # with enough words to pass the check above: it gets the same retries, and the more
-        # confident text is kept.
-        unsure = [i for i, lp in enumerate(logprobs) if lp is not None and lp < RETRY_BELOW_LOGPROB]
-        for extra, bare in ((None, False), (None, True)) if unsure else ():
-            if not unsure:
-                break
-            retry = self._transcribe_batch([clips[i] for i in unsure], adapter, extra, bare=bare, language=language)
-            still = []
-            for i, (t, lp) in zip(unsure, retry):
-                if lp is not None and lp > logprobs[i] and words(t) >= words(texts[i]) and not bad(t, i):
-                    log.info("unsure passage retried with %s context: %.2f -> %.2f", "no" if bare else "style-only",
-                             logprobs[i], lp)
-                    texts[i], logprobs[i] = t, lp
-                    if "retried" not in flags[i]:
-                        flags[i].append("retried")
-                if logprobs[i] < RETRY_BELOW_LOGPROB:
-                    still.append(i)
-            unsure = still
         return list(zip(texts, flags, logprobs))
 
-    def _transcribe_batch(self, clips: list[np.ndarray], adapter: bool, context: str | None,
-                          bare: bool = False, language: str = LANGUAGE) -> list[tuple[str, float | None]]:
+    def _transcribe_batch(self, clips: list[np.ndarray], names: tuple[str, ...] = (), language: str = LANGUAGE,
+                          beams: int = 1, detect: bool = False) -> list[tuple[str, float | None]]:
         """Halves the batch on GPU out-of-memory."""
         import torch
 
         self.load()
         try:
-            return self._run(clips, adapter, context, bare, language)
+            return self._run(clips, names, language, beams, detect)
         except Exception as e:
             if not is_oom(e):
                 raise
@@ -449,59 +415,41 @@ class Engine:
             self.batch_size = max(1, mid)
             log.warning("out of %smemory; batch size now %d", "GPU " if self.device != "cpu" else "",
                         self.batch_size)
-            return (self._transcribe_batch(clips[:mid], adapter, context, bare, language)
-                    + self._transcribe_batch(clips[mid:], adapter, context, bare, language))
+            return (self._transcribe_batch(clips[:mid], names, language, beams, detect)
+                    + self._transcribe_batch(clips[mid:], names, language, beams, detect))
 
-    def _run(self, clips: list[np.ndarray], adapter: bool, context: str | None, bare: bool = False,
-             language: str = LANGUAGE) -> list[tuple[str, float | None]]:
-        import contextlib
-
+    def _run(self, clips: list[np.ndarray], names: tuple[str, ...], language: str, beams: int,
+             detect: bool) -> list[tuple[str, float | None]]:
         import torch
+        from transformers import LogitsProcessorList
 
         audio = [c.astype(np.float32) / 32768.0 for c in clips]
-        inputs = self._processor(audio, sampling_rate=SAMPLE_RATE, return_tensors="pt", language=language)
+        inputs = self._processor.apply_transcription_request(audio, language=None if detect else language)
         inputs.pop("audio_chunk_index", None)
-        prompt = inputs["decoder_input_ids"]
-        context = None if bare else build_context(context, language)
-        if context:
-            ctx = self._processor.tokenizer.encode(context, add_special_tokens=False)
-            row = prompt[0].tolist()
-            row = row[:2] + ctx + row[2:]  # between <|startofcontext|> and <|startoftranscript|>
-            prompt = torch.tensor([row] * prompt.shape[0])
-            inputs["decoder_input_ids"] = prompt
-        prompt_len = prompt.shape[1]
-        inputs = {k: (v.to(self.device, dtype=self._model.dtype) if v.is_floating_point() else v.to(self.device))
-                  for k, v in inputs.items()}
+        inputs = inputs.to(self.device, dtype=self._model.dtype)
+        prompt_len = inputs["decoder_input_ids"].shape[1]
+        extra = {}
+        if names:
+            if names not in self._tables:
+                self._tables[names] = bias_table(self._processor.tokenizer, names, NAME_PUSH[self.ref])
+            extra["logits_processor"] = LogitsProcessorList([name_processor(self._tables[names], prompt_len)])
         longest = max(len(c) for c in clips) / SAMPLE_RATE
-        max_new = min(900, int(longest * 12) + 32)
-        # PEFT injects LoRA layers into the base model in place, so "no adapter" must go through
-        # disable_adapter() rather than calling the base model directly.
-        if self._peft is None:
-            model, guard = self._model, contextlib.nullcontext()
-        elif adapter:
-            model, guard = self._peft, contextlib.nullcontext()
-        else:
-            model, guard = self._peft, self._peft.disable_adapter()
-        scores = self.with_scores
-        with torch.inference_mode(), guard:
-            out = model.generate(**inputs, max_new_tokens=max_new, output_scores=scores,
-                                 return_dict_in_generate=scores)
-            if not scores:
-                texts = self._processor.decode(out[:, prompt_len:], skip_special_tokens=True)
+        with torch.inference_mode():
+            out = self._model.generate(**inputs, max_new_tokens=min(900, int(longest * 12) + 32), num_beams=beams,
+                                       do_sample=False, return_dict_in_generate=True, output_logits=beams == 1,
+                                       **extra)
+            texts = self._processor.batch_decode(out.sequences[:, prompt_len:], skip_special_tokens=True)
+            if beams > 1:
                 return [(t.strip(), None) for t in texts]
-            # The log-probability of each chosen token, averaged over the passage's real tokens.
-            steps = model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+            # The model's own log-probability of each chosen token (before the push toward names),
+            # averaged over the passage's real tokens.
+            steps = self._model.compute_transition_scores(out.sequences, out.logits, normalize_logits=True)
         gen = out.sequences[:, -steps.shape[1]:]
         special = torch.tensor(self._processor.tokenizer.all_special_ids, device=gen.device)
         real = ~torch.isin(gen, special)
-        mean = (steps.float() * real).sum(dim=1) / real.sum(dim=1).clamp(min=1)
-        texts = self._processor.decode(out.sequences[:, prompt_len:], skip_special_tokens=True)
-        return [(t.strip(), round(float(m), 4)) for t, m in zip(texts, mean.cpu())]
+        mean = (steps.float().nan_to_num(neginf=0.0) * real).sum(dim=1) / real.sum(dim=1).clamp(min=1)
+        return [(t.strip(), round(float(m), 4) if t.strip() else None) for t, m in zip(texts, mean.cpu())]
 
-    def model_info(self, adapter: bool, language: str = LANGUAGE) -> dict:
-        adapter = adapter and language == "es"
-        return {"style_context": STYLE_CONTEXTS.get(language),
-                "base": f"{models.BASE.repo}@{models.BASE.revision}",
-                "adapter": f"{models.ADAPTER.repo}@{models.ADAPTER.revision}" if adapter and self.adapter_available else None,
-                "adapter_enabled": bool(adapter and self.adapter_available),
-                "device": self.device}
+    def model_info(self) -> dict:
+        ref = self.ref or models.LARGE
+        return {"base": f"{ref.repo}@{ref.revision}", "device": self.device}

@@ -293,7 +293,7 @@ def check_worker(gpu: bool = True) -> list[Check]:
     if not worker_installed():
         return [Check("Transcription", WARN, "transcription components not installed",
                       "./install.sh --with-transcription")]
-    checks = [Check("Transcription", OK, "torch, transformers, peft, silero-vad installed"), check_profile()]
+    checks = [Check("Transcription", OK, "torch, transformers, silero-vad installed"), check_profile()]
     if features.compute_profile() == features.CPU:
         cores = os.cpu_count() or 1
         checks.append(Check("Processor", OK if cores >= 4 else WARN, f"{cores} threads",
@@ -330,19 +330,13 @@ def check_worker(gpu: bool = True) -> list[Check]:
                       ARCH: "Install the NVIDIA driver: sudo pacman -S nvidia",
                       WINDOWS: "Install the NVIDIA driver from nvidia.com"}.get(distro(), "Install the NVIDIA driver")
             checks.append(Check("GPU", WARN, "no CUDA GPU visible; transcription will run on CPU (slow)", driver))
-    if not models.hf_token_present():
-        checks.append(Check("Hugging Face login", FAIL if not models.all_cached() else OK,
-                            "no token" if not models.all_cached() else "no token, but models are cached",
-                            "Accept the model terms on huggingface.co, then: hf auth login"))
-    else:
-        checks.append(Check("Hugging Face login", OK, "token present"))
     if models.all_cached() and not models.speaker_cached():
         checks.append(Check("Speaker model", WARN, "not downloaded: recordings are not split by speaker",
                             f"echo-app models download  ({models.speaker_download_mb()} MB)"))
-    missing = [r.repo for r in models.ALL if not models.is_cached(r)]
+    missing = [r.repo for r in models.needed() if not models.is_cached(r)]
     if missing:
         checks.append(Check("Model files", WARN, "not downloaded yet: " + ", ".join(missing),
-                            "echo-app models download  (about 4.3 GB)"))
+                            f"echo-app models download  ({models.download_size()})"))
     else:
         checks.append(Check("Model files", OK, "pinned revisions cached"))
     return checks

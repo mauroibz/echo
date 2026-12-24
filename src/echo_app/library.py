@@ -114,7 +114,7 @@ class Meta:
     recovered: bool = False  # finalized after a crash
     gaps: list[dict[str, Any]] = field(default_factory=list)  # capture interruptions
     error: str | None = None
-    context_line: str = ""  # "who is speaking, what about": context for this recording's transcription
+    context_line: str = ""  # "who is speaking, what about": its names are listened for when transcribing
     markers: list[dict[str, Any]] = field(default_factory=list)  # [{"at": seconds of audio, "note": str}]
     language: str | None = None  # transcription language code; None = the default in settings
     tags: list[str] = field(default_factory=list)  # as typed; compared folded (case and accents)

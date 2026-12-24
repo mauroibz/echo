@@ -22,47 +22,19 @@ def speech(tmp_path):
     return np.frombuffer(raw, np.int16)
 
 
-def test_engine_transcribes_spanish(tmp_path, real_models):
+@pytest.mark.parametrize("use_gpu", [True, False], ids=["gpu", "processor"])
+def test_engine_transcribes_spanish(tmp_path, real_models, use_gpu):
+    from echo_app import models
     from echo_app.worker.asr import Engine
 
-    e = Engine()
+    e = Engine(use_gpu=use_gpu)
     clip = speech(tmp_path)
-    with_adapter = e.transcribe([clip], adapter=True)[0]
-    base = e.transcribe([clip], adapter=False)[0]
-    for text in (with_adapter, base):
-        assert "Mauro" in text and "reunión" in text and text.endswith(".")
-    # Known terms in the context slot fix spellings the model would otherwise guess.
-    assert "Surus" in e.transcribe([clip], context="En esta conversación se mencionan Surus y Mauro.")[0]
+    (text, flags, logprob), = e.transcribe_flagged([clip])
+    assert e.ref is (models.LARGE if e.device == "cuda" else models.SMALL)
+    assert "Mauro" in text and "reunión" in text and text.endswith(".") and flags == [] and -0.5 < logprob < 0
+    # Known names must never cost speech.
+    names = ["Mauro", "Surus", "Oihane", "Quimey", "Huaira", "Valparaíso", "Kubernetes", "Salvatierra"]
+    assert len(e.transcribe([clip], names=names)[0].split()) >= len(text.split())
+    assert e.transcribe([np.zeros(16000 * 5, np.int16)], names=names)[0] == ""  # nothing said, nothing written
     regions = e.speech_regions(np.concatenate([np.zeros(16000 * 2, np.int16), clip, np.zeros(16000 * 2, np.int16)]))
     assert len(regions) >= 1 and regions[0][0] >= 1.5
-
-
-def test_short_output_is_retried(tmp_path, real_models, monkeypatch):
-    from echo_app.worker import asr
-
-    e = asr.Engine()
-    clip = speech(tmp_path)
-    # A context known to make the model return nothing on this clip must not lose the speech.
-    monkeypatch.setattr(asr, "build_context", lambda extra, language="es": asr.STYLE_CONTEXT + " Términos: Surus, Mauro.")
-    text = e.transcribe([clip], context="x")[0]
-    assert "Mauro" in text and len(text.split()) >= asr.min_words(len(clip) / 16000)
-
-
-def test_dictionary_sentence_does_not_drop_speech(tmp_path, real_models):
-    from echo_app import dictionary
-    from echo_app.worker.asr import Engine
-
-    e = Engine()
-    clip = speech(tmp_path)
-    plain = e.transcribe([clip])[0]
-    d = dictionary.Dictionary()
-    for name in ("Lucía Fernández", "Mauro", "Surus", "PipeWire", "Joaquín Ibarra", "Valparaíso", "Cohere",
-                 "Marta Ruiz", "Tandil", "Kubernetes"):
-        d.add(dictionary.kind_of(name), name)
-    sentence, names = dictionary.context_sentence(d)
-    assert len(names) == 10
-    with_names = e.transcribe([clip], context=sentence)[0]
-    assert len(with_names.split()) >= len(plain.split())
-    # Spelling is not asserted: with ten names in the sentence the model still wrote "Zurus" on
-    # this clip (2026-10-24), while two names fix it (above). The corrector covers the rest.
-    assert "Mauro" in with_names

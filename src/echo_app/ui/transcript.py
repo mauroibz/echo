@@ -126,8 +126,7 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         self.act_find = menu.addAction(icon("find"), "Find…  (Ctrl+F)", self.open_find)
         menu.addAction(icon("copy"), "Copy with timestamps  (Ctrl+Alt+C)", self.copy_with_timestamps)
         menu.addSeparator()
-        self.act_retx = menu.addAction(icon("transcribe"), "Transcribe again", lambda: self.request(None))
-        self.act_retx_base = menu.addAction("Transcribe again without the Spanish adapter", lambda: self.request(False))
+        self.act_retx = menu.addAction(icon("transcribe"), "Transcribe again", self.request)
         self.lang_menu = menu.addMenu(icon("languages"), "Language")
         self.act_speakers = menu.addAction(icon("users"), "Label speakers")
         self.act_speakers.setCheckable(True)
@@ -382,7 +381,7 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
                                   busy=True, actions=[("Cancel", "cancel", self.cancel, False)])
         elif st == T_FAILED:
             err = rec.error_text() or "Unknown error."
-            actions = [("Try again", "transcribe", lambda: self.request(None), True)]
+            actions = [("Try again", "transcribe", self.request, True)]
             if "models download" in err or not models.all_cached():
                 actions.insert(0, ("Download model…", "download", self.download_requested.emit, True))
             self.state.show_state("Transcription failed", err, actions=actions, glyph="error")
@@ -393,13 +392,14 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
                                       glyph="download")
             elif not models.all_cached():
                 self.state.show_state("Not transcribed yet",
-                                      "The transcription model needs to be downloaded once (about 4.3 GB).",
+                                      "The transcription model needs to be downloaded once "
+                                      f"({models.download_size()}).",
                                       actions=[("Download model…", "download", self.download_requested.emit, True)])
             else:
                 dur = f" ({fmt_duration(rec.meta.duration)})" if rec.meta.duration else ""
                 self.state.show_state("Not transcribed yet",
                                       f"Transcribe this recording{dur} on this computer{_estimate(rec.meta.duration)}.",
-                                      actions=[("Transcribe", "transcribe", lambda: self.request(None), True)])
+                                      actions=[("Transcribe", "transcribe", self.request, True)])
 
     def _show_editor(self, rec: Recording, st: str):
         self.stack.setCurrentWidget(self.page)
@@ -444,21 +444,18 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
     def _update_status(self, rec: Recording):
         t = rec.transcript() or {}
         when = fmt_date(t.get("created", "")) if t else ""
-        model = "Spanish adapter" if (t.get("model") or {}).get("adapter_enabled") else "base model"
-        if t.get("language", "es") != "es":
-            model = models.language_name(t["language"])
+        language = "" if t.get("language", "es") == "es" else f" · {models.language_name(t['language'])}"
         if rec.is_edited():
             self.status.setText("Edited" + (f" · model transcript from {when}" if when else ""))
         elif t:
             n = len((rec.corrected() or {}).get("edits", []))
             fixed = f" · {n} name{'s' if n != 1 else ''} corrected" if n else ""
-            self.status.setText(f"Model transcript · {when} · {model}{fixed}")
+            self.status.setText(f"Model transcript · {when}{language}{fixed}")
         else:
             self.status.setText("")
         self.act_revert.setEnabled(rec.is_edited() and bool(t))
         installed = features.transcription_installed()
         self.act_retx.setEnabled(installed)
-        self.act_retx_base.setEnabled(installed and transcription.language_of(rec) == "es")
         labeled = bool(t.get("speakers"))
         self.act_speakers.blockSignals(True)
         self.act_speakers.setChecked(not rec.meta.speakers_off)
@@ -498,7 +495,7 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         if st == T_FAILED:
             self.notice_text.setText(f"Transcribing again failed: {rec.error_text()}")
             self.notice_a.setText("Try again")
-            self._notice_fn["a"] = lambda: self.request(None)
+            self._notice_fn["a"] = self.request
             self.notice_a.show()
             n.show()
             return
@@ -849,7 +846,8 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         rec = self.rec if self.linked is None else getattr(self, "_correction_part", {}).get(id(edit))
         if rec is None:
             return
-        dictionary.undo(rec, edit)
+        if dictionary.undo(rec, edit):
+            self.message.emit(f"“{edit['before']}” will not be changed to “{edit['after']}” again.")
         self._shown_signature = None
         self.refresh()
         self.changed.emit(rec.id)
@@ -881,14 +879,14 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
         after = transcription.language_of(rec)
         name = models.language_name(after)
         if after != before and rec.transcript() and features.transcription_installed():
-            self.request(None)
+            self.request()
             self.message.emit(f"Transcribing again in {name}.")
         else:
             self.message.emit(f"This recording will be transcribed in {name}.")
         self.changed.emit(rec.id)
 
     # ---- actions ----
-    def request(self, adapter: bool | None):
+    def request(self):
         rec = self.rec
         if rec is None:
             return
@@ -899,7 +897,7 @@ class TranscriptPanel(SetsMixin, SpeakersMixin, FindMixin, QWidget):
             self.download_requested.emit()
             return
         self.save()
-        transcription.request(self.library, rec, adapter=adapter)
+        transcription.request(self.library, rec)
         self.message.emit("Transcription queued.")
         self.changed.emit(rec.id)
         self.refresh()

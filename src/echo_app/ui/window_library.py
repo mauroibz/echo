@@ -123,7 +123,7 @@ class LibraryActionsMixin:
                 m.addAction(icon("cancel"), "Cancel transcription", self.transcript.cancel)
             else:
                 m.addAction(icon("transcribe"), "Transcribe again" if rec.transcript() else "Transcribe",
-                            lambda: self.transcript.request(None))
+                            lambda: self.transcript.request())
         if self.transcript.has_text():
             m.addAction(icon("copy"), "Copy transcript", self.transcript.copy_all)
             m.addAction(icon("export"), "Export transcript…", self.transcript.export_text)

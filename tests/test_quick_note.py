@@ -37,11 +37,11 @@ def _transcribe(rec, text):
         def speech_regions(self, audio, progress=None):
             return [(0.2, 0.8)]
 
-        def transcribe(self, clips, adapter=True, context=None, language="es"):
+        def transcribe(self, clips, names=(), language="es"):
             return [text for _ in clips]
 
-        def model_info(self, adapter, language="es"):
-            return {"base": "stub", "adapter": None, "adapter_enabled": False, "device": "stub"}
+        def model_info(self):
+            return {"base": "stub", "device": "stub"}
 
     rec.request_transcription()
     service.Worker(Library(rec.folder.parent.parent), Engine()).process(rec)

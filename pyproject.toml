@@ -23,9 +23,9 @@ dependencies = [
 # from. cuda: NVIDIA GPUs, torch from PyPI with bundled CUDA libraries (~3.5 GB). cpu: any
 # processor, torch's CPU-only wheels (~200 MB). rocm: AMD GPUs on Linux. onnxruntime runs the
 # small speaker-embedding model on the processor in every profile.
-cuda = ["torch>=2.10", "transformers>=5.12", "peft>=0.19", "silero-vad>=6.2", "onnxruntime>=1.20"]
-cpu = ["torch>=2.10", "transformers>=5.12", "peft>=0.19", "silero-vad>=6.2", "onnxruntime>=1.20"]
-rocm = ["torch>=2.10", "transformers>=5.12", "peft>=0.19", "silero-vad>=6.2", "onnxruntime>=1.20",
+cuda = ["torch>=2.10", "transformers>=5.27", "silero-vad>=6.2", "onnxruntime>=1.20"]
+cpu = ["torch>=2.10", "transformers>=5.27", "silero-vad>=6.2", "onnxruntime>=1.20"]
+rocm = ["torch>=2.10", "transformers>=5.27", "silero-vad>=6.2", "onnxruntime>=1.20",
         "triton-rocm; sys_platform == 'linux'"]
 
 [dependency-groups]
@@ -39,7 +39,7 @@ package = false
 python-preference = "only-managed"
 # Refuse packages published after this date. Bump deliberately when updating the lock,
 # keeping a margin of at least two weeks behind the current date.
-exclude-newer = "2026-10-09T00:00:00Z"
+exclude-newer = "2026-12-10T00:00:00Z"
 # Wheels only: no third-party build scripts run at install time.
 no-build = true
 conflicts = [[{ extra = "cuda" }, { extra = "cpu" }, { extra = "rocm" }]]

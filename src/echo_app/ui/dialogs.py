@@ -83,23 +83,12 @@ class ModelDownload(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.info = _dim("")
         lay.addWidget(self.info)
-        self.token_row = QWidget()
-        tl = QHBoxLayout(self.token_row)
-        tl.setContentsMargins(0, 0, 0, 0)
-        self.token = QLineEdit()
-        self.token.setPlaceholderText("Paste a Hugging Face access token (hf_…)")
-        self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        tl.addWidget(self.token, 1)
-        save = QPushButton("Save token")
-        save.clicked.connect(self._save_token)
-        tl.addWidget(save)
-        lay.addWidget(self.token_row)
         row = QHBoxLayout()
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(True)
         row.addWidget(self.bar, 1)
-        self.button = QPushButton(icon("download", "on_accent"), "Download (4.3 GB)")
+        self.button = QPushButton(icon("download", "on_accent"), "Download")
         theme.set_role(self.button, primary=True)
         self.button.clicked.connect(self.start)
         row.addWidget(self.button)
@@ -114,13 +103,11 @@ class ModelDownload(QWidget):
     def update_state(self):
         installed = features.transcription_installed()
         cached = models.all_cached()
-        speaker_only = cached and not models.speaker_cached()  # one small, ungated download left
-        has_token = models.hf_token_present()
-        self.token_row.setVisible(installed and not cached and not has_token)
+        speaker_only = cached and not models.speaker_cached()  # one small download left
         self.bar.setVisible(installed and (not cached or speaker_only))
         self.button.setVisible(installed and (not cached or speaker_only))
-        self.button.setEnabled((has_token or speaker_only) and self.proc is None)
-        size = f"{models.speaker_download_mb()} MB" if speaker_only else "4.3 GB"
+        self.button.setEnabled(self.proc is None)
+        size = f"{models.speaker_download_mb()} MB" if speaker_only else models.download_size()
         self.button.setText(f"Download ({size})")
         if not installed:
             self.info.setText("Transcription is not installed on this computer. To add it, run in the Echo folder:\n"
@@ -133,32 +120,10 @@ class ModelDownload(QWidget):
             speed = transcription.speed_text()
             self.info.setText("The transcription model is downloaded and ready." + (f" {speed}" if speed else ""))
             self.status.setText("")
-        elif not has_token:
-            self.info.setText(
-                "The model is free but gated: accept its terms on Hugging Face with your account, "
-                f'on <a href="https://huggingface.co/{models.BASE.repo}">Cohere Transcribe</a> and '
-                f'<a href="https://huggingface.co/{models.ADAPTER.repo}">the Surus Spanish adapter</a>. '
-                'Then create a read token at <a href="https://huggingface.co/settings/tokens">'
-                "huggingface.co/settings/tokens</a> and paste it here.")
-            self.info.setTextFormat(Qt.TextFormat.RichText)
         else:
             speed = transcription.speed_text()
-            self.info.setText("Download the transcription model once (about 4.3 GB). After that, everything runs on "
+            self.info.setText(f"Download the transcription model once ({size}). After that, everything runs on "
                               "this computer and nothing is sent anywhere." + (f" {speed}" if speed else ""))
-
-    def _save_token(self):
-        tok = self.token.text().strip()
-        if not tok.startswith("hf_") or len(tok) < 20:
-            self.status.setText("That does not look like a Hugging Face token (they start with hf_).")
-            return
-        path = models.hf_home() / "token"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(tok)
-        self.token.clear()
-        self.status.setText("Token saved.")
-        self.update_state()
 
     def start(self):
         if self.proc is not None:
@@ -875,11 +840,6 @@ class SettingsDialog(QDialog):
         self.language.setToolTip("Language of new recordings and imports. Each recording can be changed in the "
                                  "transcript's menu.")
         form.addRow("Transcription language", self.language)
-        self.adapter = QCheckBox("Use the Spanish robustness adapter")
-        self.adapter.setChecked(self.cfg.use_adapter)
-        self.adapter.setToolTip("Improves accuracy on noisy or phone-quality audio such as voice notes; "
-                                "about the same on clean audio.")
-        form.addRow("", self.adapter)
         self.shortcuts = QCheckBox("Ctrl+Alt+R records and Ctrl+Alt+N takes a quick note, from any application")
         self.shortcuts.setChecked(self.cfg.global_shortcuts)
         self.shortcuts.setToolTip("Through your desktop's shortcuts portal, which asks once to confirm the keys. "
@@ -914,7 +874,7 @@ class SettingsDialog(QDialog):
         form.addRow("Free GPU memory after", self.idle)
         lay.addLayout(form)
         if not features.transcription_installed():
-            for wdg in (self.auto, self.adapter, self.idle, self.language):
+            for wdg in (self.auto, self.idle, self.language):
                 wdg.setEnabled(False)
             lay.addWidget(_dim("Transcription is not installed (./install.sh --with-transcription)."))
         lay.addStretch(1)
@@ -974,7 +934,6 @@ class SettingsDialog(QDialog):
         self.cfg.call_mic_alone = self.mic_alone.isChecked()
         self.cfg.channels = self.channels.currentData()
         self.cfg.auto_transcribe = self.auto.isChecked()
-        self.cfg.use_adapter = self.adapter.isChecked()
         self.cfg.watch_dirs = self.watched.folders()
         self.cfg.watch_collections = self.watched.subfolders.isChecked()
         try:
@@ -1134,9 +1093,9 @@ class AboutDialog(QDialog):
         from .. import paths
 
         lay.addWidget(_dim(
-            f'Speech recognition: <a href="https://huggingface.co/{models.BASE.repo}">Cohere Transcribe</a> '
-            f'(Apache-2.0) with the <a href="https://huggingface.co/{models.ADAPTER.repo}">Surus Spanish adapter</a> '
-            '(Apache-2.0). Speech detection: Silero VAD (MIT).'))
+            f'Speech recognition: <a href="https://huggingface.co/{models.LARGE.repo}">Cohere Transcribe 2</a> '
+            f'and <a href="https://huggingface.co/{models.SMALL.repo}">Nano</a> (Apache-2.0). '
+            'Speech detection: Silero VAD (MIT).'))
         lay.addWidget(_dim(f"Recordings: {data_dir}<br>Settings: {settings.settings_path()}<br>"
                            f"Logs: {paths.state_dir()}"))
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

@@ -1,4 +1,4 @@
-"""The dictionary: store, context sentence, learning from edits and titles, the corrector."""
+"""The dictionary: store, the names a job listens for, learning from edits and titles, the corrector."""
 
 import json
 import sys
@@ -68,27 +68,28 @@ def test_mute_and_knows():
 
 # ---- context sentence -------------------------------------------------------------------------
 
-def test_context_sentence_order_and_line():
-    d = make((D.TERMS, "Surus", [], "2026-10-20"), (D.PEOPLE, "Mauro", [], "2026-10-01"),
-             (D.PEOPLE, "Lucía Fernández", [], "2026-10-24"), (D.TERMS, "PipeWire", [], "2026-10-23"))
-    text, names = D.context_sentence(d, "Entrevista con Lucía sobre PipeWire")
-    assert text == ("Entrevista con Lucía sobre PipeWire. Personas: Lucía Fernández, Mauro. "
-                    "Términos: PipeWire, Surus.")
-    assert names == ["Lucía Fernández", "Mauro", "PipeWire", "Surus"]
-    assert D.context_sentence(D.Dictionary(), "") == ("", [])
-    assert D.context_sentence(D.Dictionary(), "Charla con Ana!")[0] == "Charla con Ana!"
+def test_job_names_come_from_the_line_then_the_most_recent_entries():
+    d = make((D.TERMS, "Surus", [], "2026-01-02"), (D.PEOPLE, "Lucía Fernández", [], "2026-01-03"),
+             (D.TERMS, "PipeWire", [], ""))
+    names, included = D.job_names(d, "Presupuesto anual, with Bruna Salvatierra, Oihane")
+    assert names == ["Bruna Salvatierra", "Oihane", "Lucía Fernández", "Surus", "PipeWire"]
+    assert included == ["Lucía Fernández", "Surus", "PipeWire"]
+    assert D.job_names(D.Dictionary(), "") == ([], [])
 
 
-def test_context_budget_cuts_whole_entries_least_recent_first():
-    d = make(*[(D.TERMS, f"Termino{i:02d}", [], f"2026-10-{i + 1:02d}") for i in range(30)])
-    text, names = D.context_sentence(d, budget=40)
-    assert names and len(names) < 30
-    assert names[0] == "Termino29"  # most recent first
-    assert all(n in text for n in names) and "Termino00" not in text
-    assert len(text) // D.CHARS_PER_TOKEN <= 40
+def test_job_names_keep_the_most_recent_when_there_are_too_many():
+    d = make(*((D.TERMS, f"Termino{i:03d}", [], f"2026-01-01T00:{i:02d}") for i in range(D.NAMES_MAX + 5)))
+    names, _ = D.job_names(d)
+    assert len(names) == D.NAMES_MAX and names[0] == f"Termino{D.NAMES_MAX + 4:03d}" and "Termino000" not in names
 
 
-# ---- learning ----------------------------------------------------------------------------------
+def test_only_names_the_model_may_not_know_are_pushed():
+    names = ["Lucía Oihane", "Ana", "la casa Grande", "PipeWire"]
+    assert D.push_words(names) == ["Oihane", "PipeWire"]
+    assert "Lucía" in D.name_words(names)  # still recognized by its sound
+
+
+# ---- learning ------------------------------------------------------------------------------------
 
 def test_capitalized_replacement_is_a_candidate():
     c = D.edit_candidates("Mañana voy a zurus con el equipo.", "Mañana voy a Surus con el equipo.", D.Dictionary(),
@@ -222,25 +223,25 @@ def test_stale_copy_from_an_earlier_run_is_ignored(tmp_path):
 
 # ---- requests ------------------------------------------------------------------------------------
 
-def test_request_carries_the_context_and_touches_entries(tmp_path):
+def test_request_carries_the_names_and_touches_entries(tmp_path):
     lib = Library(tmp_path / "data")
     rec = lib.create("t", "imported")
-    rec.update(context_line="Entrevista con Lucía")
+    rec.update(context_line="Entrevista con Oihane")
     D.update(lambda d: d.add(D.TERMS, "Surus", ["zurus"]))
-    transcription.request(lib, rec, adapter=True)
+    transcription.request(lib, rec)
     req = json.loads(rec.path(REQUESTED).read_text())
-    assert req["context"] == "Entrevista con Lucía. Términos: Surus."
+    assert req["names"][-2:] == ["Oihane", "Surus"]
     assert D.load().find("Surus").used
     # The CLI's --context replaces the line for one run.
-    transcription.request(lib, rec, adapter=True, context="Charla técnica")
-    assert json.loads(rec.path(REQUESTED).read_text())["context"] == "Charla técnica. Términos: Surus."
+    transcription.request(lib, rec, context="Charla técnica")
+    assert "Oihane" not in json.loads(rec.path(REQUESTED).read_text())["names"]
 
 
-def test_request_without_context_has_no_key(tmp_path):
+def test_request_without_names_has_no_key(tmp_path):
     lib = Library(tmp_path / "data")
     rec = lib.create("t", "imported")
-    transcription.request(lib, rec, adapter=False)
-    assert "context" not in json.loads(rec.path(REQUESTED).read_text())
+    transcription.request(lib, rec)
+    assert "names" not in json.loads(rec.path(REQUESTED).read_text())
 
 
 def test_cli_context_flag(tmp_path, monkeypatch, capsys):
@@ -251,5 +252,64 @@ def test_cli_context_flag(tmp_path, monkeypatch, capsys):
     rec = lib.create("t", "imported", audio="audio.wav", sha256="x")
     monkeypatch.setattr(features, "transcription_installed", lambda: True)
     monkeypatch.setattr(models, "all_cached", lambda: True)
-    assert cli.main(["transcribe", rec.id, "--context", "Charla con Ana"]) == 0
-    assert json.loads(rec.path(REQUESTED).read_text())["context"] == "Charla con Ana."
+    assert cli.main(["transcribe", rec.id, "--context", "Charla con Oihane"]) == 0
+    assert json.loads(rec.path(REQUESTED).read_text())["names"][-1] == "Oihane"
+
+
+# ---- names recognized by their sound --------------------------------------------------------------
+# Invented people; Quillén and Huaira stand for names a speech model does not know.
+
+def test_a_name_is_fixed_however_the_model_spells_it():
+    d = make((D.PEOPLE, "Quillén", [], ""), (D.PEOPLE, "Huaira Montes", [], ""))
+    for heard, name in (("Kiyen", "Quillén"), ("Quiyén", "Quillén"), ("Killen", "Quillén"),
+                        ("Waira", "Huaira"), ("Guaira", "Huaira")):
+        text, edits = D.correct_segment(f"Ayer {heard} mandó el informe.", d)
+        assert text == f"Ayer {name} mandó el informe.", heard
+        assert edits[0]["before"] == heard and edits[0]["sound"] is True
+
+
+def test_what_is_a_word_of_its_own_is_left_alone():
+    d = make((D.PEOPLE, "Renato", [], ""), (D.PEOPLE, "Julian", [], ""), (D.PEOPLE, "Kai", [], ""))
+    for text in ("Vino Renata con Juliana.",  # other people
+                 "el renatto y la juliane",  # not capitalized: not a name
+                 "La sigla RENATA va en mayúsculas.",
+                 "Hablamos con Cai y con Renault."):  # too short a name; too different
+        assert D.correct_segment(text, d) == (text, []), text
+    assert D.correct_segment("Preguntale a Renatto.", d)[0] == "Preguntale a Renato."
+    d.add(D.PEOPLE, "Renatto")  # once Renatto is known too, it is not Renato misspelled
+    assert D.correct_segment("Preguntale a Renatto.", d)[1] == []
+
+
+def test_two_names_it_could_be_is_no_answer():
+    d = make((D.PEOPLE, "Quillén", [], ""), (D.PEOPLE, "Quillán", [], ""))
+    assert D.correct_segment("Habló Quillon ayer.", d)[1] == []
+
+
+def test_the_recordings_own_names_are_recognized_too(tmp_path):
+    lib = Library(tmp_path / "data")
+    rec = _transcribed(lib, tmp_path, ["Ayer Kiyen mandó el informe."])
+    t = json.loads((rec.folder / TRANSCRIPT).read_text())
+    (rec.folder / TRANSCRIPT).write_text(json.dumps({**t, "names": ["Quillén Roldán"]}))
+    assert D.apply(rec, D.Dictionary()) and rec.text() == "Ayer Quillén mandó el informe."
+
+
+def test_undoing_a_sound_correction_holds_in_every_recording(tmp_path):
+    lib = Library(tmp_path / "data")
+    D.update(lambda d: d.add(D.PEOPLE, "Quillén Roldán"))
+    recs = [_transcribed(lib, tmp_path, ["Ayer Kiyen mandó el informe."]) for _ in range(2)]
+    for r in recs:
+        D.apply(r)
+        assert "Quillén" in r.text()
+    assert D.undo(recs[0], recs[0].corrected()["edits"][0]) is True
+    assert D.load().find("Quillén Roldán").never == ["Kiyen"]
+    D.apply(recs[1])
+    assert all("Kiyen" in r.text() for r in recs)
+
+
+def test_sounds():
+    from echo_app import sounds
+
+    assert sounds.distance("Huaira", "Guaira") == 0 and sounds.distance("Vázquez", "Basques") == 0
+    assert sounds.distance("Quillén", "Kiyen") == 0 and sounds.distance("Zoraida", "Soraida") == 0
+    assert 0 < sounds.distance("Quillén", "Quillán") < sounds.distance("Quillén", "Quilmes") < 1
+    assert sounds.distance("Ana", "Roberto") > 0.6 and sounds.distance("", "Ana") == 1.0

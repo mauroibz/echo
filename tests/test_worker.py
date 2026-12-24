@@ -48,8 +48,9 @@ class StubEngine:
             progress(1.0)
         return regions
 
-    def transcribe(self, clips, adapter=True, context=None, language="es"):
+    def transcribe(self, clips, names=(), language="es"):
         self.languages = getattr(self, "languages", []) + [language]
+        self.names = list(names)
         if self.fail:
             raise self.fail
         self.calls.append([len(c) for c in clips])
@@ -58,9 +59,8 @@ class StubEngine:
         time.sleep(self.delay)
         return [f"texto {len(c) // 16000}s" for c in clips]
 
-    def model_info(self, adapter, language="es"):
-        return {"base": "stub@1", "adapter": "stub-adapter@1" if adapter else None,
-                "adapter_enabled": adapter, "device": "stub"}
+    def model_info(self):
+        return {"base": "stub@1", "device": "stub"}
 
 
 def speechy_wav(path, pattern):
@@ -87,14 +87,14 @@ def add(lib, tmp_path, name, pattern):
 
 def test_transcribes_with_times_paragraphs_and_provenance(lib, tmp_path):
     rec = add(lib, tmp_path, "a", [(1, False), (15, True), (3, False), (16, True), (1, False)])
-    rec.request_transcription(adapter=True)
+    rec.request_transcription()
     eng = StubEngine()
     Worker(lib, eng).process(rec)
     t = rec.transcript()
     assert [round(s["start"]) for s in t["segments"]] == [1, 19]
     assert [s["paragraph"] for s in t["segments"]] == [True, True]  # 3 s pause
     assert t["text"] == "texto 15s\n\ntexto 16s"
-    assert t["model"] == {"base": "stub@1", "adapter": "stub-adapter@1", "adapter_enabled": True}
+    assert t["model"] == {"base": "stub@1"}
     for name in (REQUESTED, PROGRESS, PARTIAL, ERROR):
         assert not rec.path(name).exists(), name
 
@@ -199,7 +199,7 @@ def test_resume_skips_done_passages(lib, tmp_path):
 
 def test_partial_ignored_when_settings_change(lib, tmp_path):
     rec = add(lib, tmp_path, "p", [(10, True), (1, False), (10, True)])
-    rec.request_transcription(adapter=True)
+    rec.request_transcription()
     (rec.path(PARTIAL)).write_text(json.dumps({"key": {"stale": True}, "regions": [[0, 1]], "results": {"0": "STALE"}}))
     eng = StubEngine()
     Worker(lib, eng).process(rec)

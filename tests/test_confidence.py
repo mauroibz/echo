@@ -12,7 +12,7 @@ from test_worker import StubEngine, speechy_wav
 class FlaggingEngine(StubEngine):
     """Passage 2 comes back short after retries; passage 4 the model was unsure of."""
 
-    def transcribe_flagged(self, clips, adapter=True, context=None, language="es"):
+    def transcribe_flagged(self, clips, names=(), language="es"):
         out = []
         for c in clips:
             n = len(self.calls)

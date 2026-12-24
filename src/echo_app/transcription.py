@@ -14,8 +14,9 @@ from .library import Library, Recording
 
 SPEED_JOBS = 10  # the speed estimate averages this many recent jobs
 # Before the first job on a machine: minutes of work per hour of audio, measured on the
-# reference machines in docs/design.md (a 10 GB RTX 30 series card; a 6-core desktop CPU).
-EXPECTED_MIN_PER_HOUR = {features.CUDA: 1.0, features.CPU: 5.0}
+# reference machines in docs/design.md (a 10 GB RTX 30 series card; a 6-core desktop CPU
+# without bfloat16: with it, under 3).
+EXPECTED_MIN_PER_HOUR = {features.CUDA: 1.0, features.CPU: 7.0}
 
 
 def mic_alone(rec: Recording) -> bool:
@@ -85,23 +86,23 @@ def ensure_worker(lib: Library) -> bool:
     return True
 
 
-def build_context(rec: Recording, line: str | None = None) -> str:
-    """The context sentence for a job: the recording's own line, then the dictionary's entries.
+def job_names(rec: Recording, line: str | None = None) -> list[str]:
+    """The names a job listens for: those in the recording's own line (or `line`), then the dictionary's.
 
-    The entries it names are marked as used, so the dictionary keeps the active ones in the
-    sentence when it grows beyond the budget.
+    The entries among them are marked as used, so the dictionary keeps the active ones in the
+    list when it grows beyond what a job takes.
     """
     from . import dictionary
 
     d = dictionary.load()
-    text, included = dictionary.context_sentence(d, rec.meta.context_line if line is None else line)
+    names, included = dictionary.job_names(d, rec.meta.context_line if line is None else line)
     if included:
         d.touch(included)
         try:
             d.save()
         except OSError:
             pass
-    return text
+    return names
 
 
 def language_of(rec: Recording, cfg: settings.Settings | None = None) -> str:
@@ -112,17 +113,14 @@ def language_of(rec: Recording, cfg: settings.Settings | None = None) -> str:
     return cfg.language or "es"
 
 
-def request(lib: Library, rec: Recording, adapter: bool | None = None, context: str | None = None,
-            start_worker: bool = True, language: str | None = None) -> bool:
+def request(lib: Library, rec: Recording, context: str | None = None, start_worker: bool = True,
+            language: str | None = None) -> bool:
     """Queue a transcription. `context` replaces the recording's context line for this job, and
     `language` its language."""
-    cfg, _ = settings.load()
-    if adapter is None:
-        adapter = cfg.use_adapter
-    options = {"adapter": adapter, "language": language or language_of(rec, cfg)}
-    sentence = build_context(rec, context)
-    if sentence:
-        options["context"] = sentence
+    options: dict = {"language": language or language_of(rec)}
+    names = job_names(rec, context)
+    if names:
+        options["names"] = names
     rec.request_transcription(**options)
     return ensure_worker(lib) if start_worker else features.transcription_installed()
 
